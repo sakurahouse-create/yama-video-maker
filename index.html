@@ -55,6 +55,7 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
   <div class="note" style="margin-top:6px">何日分かまとめて選んでOK。下の日付ボタンで、使う日だけに絞れます。</div>
   <button id="dirbtn" class="hide" style="width:100%;margin-top:10px">📁 フォルダから日付で選ぶ(その日の写真・動画を全部)</button>
   <div class="note hide" id="dirnote" style="margin-top:6px">カメラの写真フォルダ(DCIM → Camera など)を選ぶと、日付ごとにまとめて追加できます。</div>
+  <div class="note" id="poolprog"></div>
   <div id="pooldates"></div>
   <label id="pdwrap" class="hide">日付を指定して追加<input id="pickdate" type="date"></label>
   <div id="dates"></div>
@@ -176,7 +177,15 @@ async function scanDir(dir,depth,out){
   for await(const [name,h] of dir.entries()){
     if(name.startsWith('.'))continue;
     if(h.kind==='directory'){if(depth<3)await scanDir(h,depth+1,out)}
-    else if(/\.(jpe?g|png|webp|mp4|mov|m4v|3gp|webm)$/i.test(name)){try{out.push(await h.getFile())}catch(e){}}
+    else if(/\.(jpe?g|png|webp|mp4|mov|m4v|3gp|webm)$/i.test(name))out.push(h);
+  }
+}
+async function loadHandles(hs,onProg){
+  const P=24;let done=0;
+  for(let i=0;i<hs.length;i+=P){
+    const files=await Promise.all(hs.slice(i,i+P).map(h=>h.getFile().catch(()=>null)));
+    files.forEach(f=>{if(f)pool.push(f)});
+    done=Math.min(hs.length,i+P);onProg(done,hs.length);
   }
 }
 function showPool(){
@@ -199,7 +208,10 @@ $('dirbtn').onclick=async()=>{
   try{
     const dir=await showDirectoryPicker({mode:'read'});
     $('pooldates').textContent='フォルダを調べています…';
-    pool=[];await scanDir(dir,0,pool);showPool();
+    pool=[];const hs=[];await scanDir(dir,0,hs);
+    let last=0;
+    await loadHandles(hs,(d,n)=>{$('poolprog').textContent='日付を調べています… '+d+' / '+n+'件';if(Date.now()-last>1500){last=Date.now();showPool()}});
+    $('poolprog').textContent='';showPool();
   }catch(e){
     $('pooldates').textContent=e.name==='AbortError'?'':'フォルダを開けませんでした。「写真・動画を追加」から選んでください。('+e.name+')';
   }
