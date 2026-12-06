@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14281d">
+<title>山動画メーカー</title>
+<style>
+:root{--bg:#10201a;--card:#1a3027;--ink:#eef5ee;--sub:#9db8a8;--acc:#7fd48a;--acc2:#2f7d4a;--warn:#ffb86b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Noto Sans JP",sans-serif;padding:14px;max-width:640px;margin-inline:auto}
+h1{font-size:20px;margin:4px 0 2px}
+.lead{color:var(--sub);font-size:13px;margin:0 0 14px}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px}
+.card h2{font-size:15px;margin:0 0 10px;color:var(--acc)}
+button,.btn{font:inherit;border:0;border-radius:10px;padding:12px 16px;background:var(--acc2);color:#fff;font-weight:600;cursor:pointer;display:inline-block;text-align:center;text-decoration:none}
+button.main{background:var(--acc);color:#0b2013;width:100%;font-size:17px;padding:15px}
+button:disabled{opacity:.45}
+input[type=text]{width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a5a49;background:#0f1d17;color:var(--ink);margin-bottom:8px}
+label{display:block;font-size:14px;margin:8px 0 2px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.chk{display:flex;gap:8px;align-items:center;margin:8px 0;font-size:14px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+#dates{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#dates button{padding:6px 12px;font-size:13px;background:#2b4a3a;border-radius:999px}
+#dates button.on{background:var(--acc);color:#0b2013}
+#list{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.it{position:relative;border-radius:8px;overflow:hidden;background:#0f1d17;aspect-ratio:9/16}
+.it img,.it video{width:100%;height:100%;object-fit:cover;display:block}
+.it .tag{position:absolute;left:4px;top:4px;background:#000a;border-radius:6px;font-size:11px;padding:1px 6px}
+.it .ctl{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;background:#000b;padding:2px}
+.it .ctl button{padding:4px 8px;font-size:14px;background:transparent}
+.cap{width:100%;font:inherit;font-size:12px;padding:6px;margin:4px 0 0;border-radius:6px;border:1px solid #3a5a49;background:#0f1d17;color:var(--ink)}
+.note{font-size:12px;color:var(--sub)}
+.warn{color:var(--warn)}
+#stage{width:100%;max-width:300px;display:block;margin:10px auto;border-radius:10px;background:#000}
+progress{width:100%;height:10px;accent-color:var(--acc)}
+#result video{width:100%;max-width:300px;display:block;margin:8px auto;border-radius:10px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<h1>⛰️ 山動画メーカー</h1>
+<p class="lead">登山の写真・動画を選ぶだけで、TikTok用の縦動画(9:16)を作ります。写真は外に送信されず、すべてこの端末の中で処理されます。</p>
+
+<div class="card">
+  <h2>① 写真・動画を選ぶ</h2>
+  <label class="btn" style="width:100%">写真・動画を追加(Googleフォトも選べます)
+    <input id="file" type="file" accept="image/*,video/*" multiple hidden>
+  </label>
+  <div class="note" style="margin-top:6px">何日分かまとめて選んでOK。下の日付ボタンで、使う日だけに絞れます。</div>
+  <div id="dates"></div>
+  <div id="list"></div>
+  <div id="sum" class="note" style="margin-top:8px"></div>
+</div>
+
+<div class="card">
+  <h2>② 文字と音楽</h2>
+  <label for="title">タイトル(最初に表示)</label>
+  <input id="title" type="text" placeholder="例：大山 夏山登山道">
+  <label for="sub">サブタイトル(日付を自動で入れます)</label>
+  <input id="sub" type="text" placeholder="例：2026.12.06">
+  <div class="note">写真ごとの文字(テロップ)は、上の写真の下の欄に入力します。</div>
+  <label for="bgm" style="margin-top:12px">BGM(任意・端末内の音楽ファイル)</label>
+  <input id="bgm" type="file" accept="audio/*">
+  <div class="chk"><input id="beat" type="checkbox" checked><label for="beat" style="margin:0">音楽のビートに合わせて切り替える</label></div>
+  <div id="bpm" class="note"></div>
+  <div class="chk"><input id="keep" type="checkbox"><label for="keep" style="margin:0">動画の元の音(風の音など)も入れる</label></div>
+</div>
+
+<div class="card">
+  <h2>③ 長さと見た目</h2>
+  <label>写真1枚の長さ：<b id="pv">3.0</b>秒(目安)</label>
+  <input id="pd" type="range" min="1.5" max="6" step="0.5" value="3">
+  <label>動画1本あたりの長さ：<b id="vv">4.0</b>秒(目安)</label>
+  <input id="vd" type="range" min="2" max="10" step="0.5" value="4">
+  <div class="chk"><input id="kb" type="checkbox" checked><label for="kb" style="margin:0">写真をゆっくりズーム(ケンバーンズ)</label></div>
+  <div class="chk"><input id="hq" type="checkbox"><label for="hq" style="margin:0">高画質 1080×1920(オフは 720×1280・軽い)</label></div>
+</div>
+
+<button class="main" id="go" disabled>🎬 動画を作る</button>
+<p class="note">作成中は画面を消さず、このページを開いたままにしてください(動画の長さと同じ時間がかかります)。</p>
+
+<div class="card hide" id="prog">
+  <h2>作成中…</h2>
+  <canvas id="stage" width="360" height="640"></canvas>
+  <progress id="bar" max="1" value="0"></progress>
+  <div id="st" class="note"></div>
+</div>
+
+<div class="card hide" id="result">
+  <h2>できあがり</h2>
+  <video id="out" controls playsinline></video>
+  <div class="row" style="gap:8px;margin-top:8px">
+    <a id="dl" class="btn" style="flex:1">保存する</a>
+    <button id="share" style="flex:1" class="hide">共有(TikTokへ)</button>
+  </div>
+  <div id="fmt" class="note" style="margin-top:6px"></div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+let items=[];       // {file,type,url,time,caption}
+let dateFilter=null; // 'YYYY-MM-DD' or null
+let beat=null;      // {period,offset,bpm,buffer}
+const cv=$('stage'), ctx=cv.getContext('2d');
+
+const dkey=t=>{const d=new Date(t);return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
+const dlabel=k=>{const [y,m,d]=k.split('-');return `${+m}/${+d}`};
+
+// ---- 撮影日時(JPEGはEXIF、それ以外はファイル日時) ----
+async function exifDate(file){
+  try{
+    const dv=new DataView(await file.slice(0,262144).arrayBuffer());
+    if(dv.getUint16(0)!==0xFFD8)return null;
+    let p=2;
+    while(p<dv.byteLength-10){
+      const m=dv.getUint16(p),len=dv.getUint16(p+2);
+      if(m===0xFFE1&&dv.getUint32(p+4)===0x45786966){
+        const t=p+10,le=dv.getUint16(t)===0x4949;
+        const u16=o=>dv.getUint16(t+o,le),u32=o=>dv.getUint32(t+o,le);
+        const find=(off,tag)=>{const n=u16(off);for(let i=0;i<n;i++){const e=off+2+i*12;if(u16(e)===tag)return e+8}return null};
+        const ex=find(u32(4),0x8769);if(ex==null)return null;
+        const exOff=u32(ex);
+        const d=find(exOff,0x9003)??find(exOff,0x9004);if(d==null)return null;
+        const so=u32(d);let s='';for(let i=0;i<19;i++)s+=String.fromCharCode(dv.getUint8(t+so+i));
+        const mm=s.match(/(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/);if(!mm)return null;
+        return new Date(+mm[1],mm[2]-1,+mm[3],+mm[4],+mm[5],+mm[6]).getTime();
+      }
+      if((m&0xFF00)!==0xFF00)break;
+      p+=2+len;
+    }
+  }catch(e){}
+  return null;
+}
+
+$('pd').oninput=()=>{$('pv').textContent=(+$('pd').value).toFixed(1);summary()};
+$('vd').oninput=()=>{$('vv').textContent=(+$('vd').value).toFixed(1);summary()};
+$('beat').onchange=summary;
+
+$('file').onchange=async e=>{
+  const files=[...e.target.files];e.target.value='';
+  for(const f of files){
+    const type=f.type.startsWith('video')?'video':f.type.startsWith('image')?'image':null;
+    if(!type)continue;
+    const t=(type==='image'&&await exifDate(f))||f.lastModified||Date.now();
+    items.push({file:f,type,url:URL.createObjectURL(f),time:t,caption:''});
+  }
+  items.sort((a,b)=>a.time-b.time);
+  // 日付が1種類ならそれを選択、複数なら全部表示(ユーザーが絞る)
+  if(dateFilter&&!items.some(i=>dkey(i.time)===dateFilter))dateFilter=null;
+  if(!$('sub').value&&items.length){$('sub').value=dkey(items[0].time).replace(/-/g,'.')}
+  render();
+};
+
+const vis=()=>items.filter(i=>!dateFilter||dkey(i.time)===dateFilter);
+
+function renderDates(){
+  const D=$('dates');D.innerHTML='';
+  const m=new Map();items.forEach(i=>{const k=dkey(i.time);m.set(k,(m.get(k)||0)+1)});
+  if(m.size<2)return;
+  const mk=(txt,k)=>{const b=document.createElement('button');b.textContent=txt;if(dateFilter===k)b.className='on';
+    b.onclick=()=>{dateFilter=k;if(k)$('sub').value=k.replace(/-/g,'.');render()};D.appendChild(b)};
+  mk(`すべて (${items.length})`,null);
+  [...m.keys()].sort().forEach(k=>mk(`${dlabel(k)} (${m.get(k)})`,k));
+}
+
+function render(){
+  renderDates();
+  const L=$('list');L.innerHTML='';
+  const V=vis();
+  V.forEach((it,i)=>{
+    const cell=document.createElement('div');
+    const d=document.createElement('div');d.className='it';
+    const m=document.createElement(it.type==='video'?'video':'img');
+    m.src=it.url;if(it.type==='video'){m.muted=true;m.preload='metadata';m.playsInline=true}
+    d.appendChild(m);
+    const t=document.createElement('span');t.className='tag';t.textContent=it.type==='video'?'🎞 動画':(i+1);d.appendChild(t);
+    const c=document.createElement('div');c.className='ctl';
+    for(const [lbl,fn] of [['▲',()=>mv(it,-1)],['▼',()=>mv(it,1)],['✕',()=>rm(it)]]){
+      const b=document.createElement('button');b.textContent=lbl;b.onclick=fn;c.appendChild(b)}
+    d.appendChild(c);cell.appendChild(d);
+    const cap=document.createElement('input');cap.className='cap';cap.placeholder='テロップ(任意)';cap.value=it.caption;
+    cap.oninput=()=>it.caption=cap.value;cell.appendChild(cap);
+    L.appendChild(cell);
+  });
+  $('go').disabled=!V.length;
+  summary();
+}
+function mv(it,d){
+  const V=vis(),k=V.indexOf(it),o=V[k+d];if(!o)return;
+  const a=items.indexOf(it),b=items.indexOf(o);[items[a],items[b]]=[items[b],items[a]];
+  // 時刻順で再ソートされないよう、時刻も入れ替えずそのまま
+  render();
+}
+function rm(it){URL.revokeObjectURL(it.url);items.splice(items.indexOf(it),1);render()}
+
+// ---- 長さ(ビート同期) ----
+function baseDur(it){return it.type==='video'?+$('vd').value:+$('pd').value}
+function getDurs(V){
+  const bp=($('beat').checked&&beat)?beat.period:0;
+  return V.map(it=>{
+    const b=baseDur(it);if(!bp)return b;
+    let n=Math.round(b/bp);if(n>=3)n=Math.round(n/2)*2;
+    return Math.max(2,n)*bp;
+  });
+}
+function summary(){
+  const V=vis();
+  if(!V.length){$('sum').textContent='';return}
+  const t=getDurs(V).reduce((a,b)=>a+b,0);
+  $('sum').innerHTML=`${V.length}件 / 動画の長さ：約${t.toFixed(0)}秒`+(t>60?' <span class="warn">(60秒を超えています。TikTokでは短めが見られやすいです)</span>':'');
+}
+
+// ---- ビート解析 ----
+function analyzeBeats(buf){
+  const sr=buf.sampleRate,hop=Math.round(sr/100),fps=sr/hop;
+  const n=Math.floor(Math.min(buf.length,sr*90)/hop);
+  const c0=buf.getChannelData(0),c1=buf.numberOfChannels>1?buf.getChannelData(1):c0;
+  const env=new Float32Array(n);
+  for(let i=0;i<n;i++){let s=0;for(let j=i*hop;j<(i+1)*hop;j++){const v=(c0[j]+c1[j])*0.5;s+=v*v}env[i]=Math.log(1+100*Math.sqrt(s/hop))}
+  const on=new Float32Array(n);let mean=0;
+  for(let i=1;i<n;i++){on[i]=Math.max(0,env[i]-env[i-1]);mean+=on[i]}
+  mean/=n;for(let i=0;i<n;i++)on[i]=Math.max(0,on[i]-mean);
+  const minL=Math.round(fps*60/180),maxL=Math.round(fps*60/70);
+  let best=-1,bl=minL;
+  for(let l=minL;l<=maxL;l++){
+    let s=0;for(let i=0;i+l<n;i++)s+=on[i]*on[i+l];
+    const bpm=60*fps/l,w=Math.exp(-0.5*Math.pow(Math.log2(bpm/115)/0.7,2));
+    s*=w;if(s>best){best=s;bl=l}
+  }
+  const p0=bl/fps;
+  let bp=p0,bo=0,bs=-1;
+  for(let f=0.96;f<=1.04;f+=0.001){
+    const p=p0*f;
+    for(let o=0;o<p;o+=0.01){
+      let s=0;for(let t=o;t<n/fps-0.05;t+=p)s+=on[Math.round(t*fps)]||0;
+      if(s>bs){bs=s;bp=p;bo=o}
+    }
+  }
+  return {period:bp,offset:bo,bpm:60/bp};
+}
+$('bgm').onchange=async()=>{
+  beat=null;$('bpm').textContent='';
+  const f=$('bgm').files[0];if(!f){summary();return}
+  $('bpm').textContent='音楽のテンポを調べています…';
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;const ac=new AC();
+    const buf=await ac.decodeAudioData(await f.arrayBuffer());ac.close();
+    const r=analyzeBeats(buf);beat={...r,buffer:buf};
+    $('bpm').textContent=`テンポ：約${r.bpm.toFixed(0)} BPM を検出しました`;
+  }catch(e){$('bpm').textContent='音楽を読み込めませんでした'}
+  summary();
+};
+
+// ---- 作成 ----
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const raf=()=>new Promise(r=>requestAnimationFrame(r));
+
+function pickMime(){
+  const c=['video/mp4;codecs=avc1.640028,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  return c.find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
+}
+
+async function prep(it,len,keepAudio,ac,vgain){
+  if(it.type==='image'){
+    const bmp=await createImageBitmap(it.file,{imageOrientation:'from-image'}).catch(async()=>{
+      const im=new Image();im.src=it.url;await im.decode();return im});
+    return {kind:'image',src:bmp,w:bmp.width,h:bmp.height,close(){bmp.close&&bmp.close()}};
+  }
+  const v=document.createElement('video');
+  v.src=it.url;v.playsInline=true;v.preload='auto';
+  await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=()=>rej(new Error('動画を読み込めません'))});
+  let node=null;
+  if(keepAudio){try{node=ac.createMediaElementSource(v);node.connect(vgain)}catch(e){}}
+  else v.muted=true;
+  const start=v.duration>len+1?Math.min(v.duration*0.2,v.duration-len-0.2):0;
+  v.currentTime=start;
+  await new Promise(r=>{v.onseeked=r;setTimeout(r,1500)});
+  return {kind:'video',src:v,w:v.videoWidth,h:v.videoHeight,close(){v.pause();try{node&&node.disconnect()}catch(e){}v.removeAttribute('src');v.load()}};
+}
+
+function drawCover(src,sw,sh,W,H,zoom,px,py,alpha){
+  const s=Math.max(W/sw,H/sh)*zoom,dw=sw*s,dh=sh*s;
+  const x=(W-dw)/2+px*(dw-W)/2,y=(H-dh)/2+py*(dh-H)/2;
+  ctx.globalAlpha=alpha;ctx.drawImage(src,x,y,dw,dh);ctx.globalAlpha=1;
+}
+function wrap(text,maxW){
+  const out=[];
+  for(const para of text.split('\n')){
+    let line='';
+    for(const ch of para){if(ctx.measureText(line+ch).width>maxW&&line){out.push(line);line=ch}else line+=ch}
+    out.push(line);
+  }
+  return out;
+}
+function drawTitle(W,H,t,title,sub){
+  if(t>4||(!title&&!sub))return;
+  const a=Math.min(1,t/0.5,(4-t)/0.6);if(a<=0)return;
+  ctx.save();ctx.globalAlpha=a*0.55;
+  const g=ctx.createLinearGradient(0,0,0,H*0.45);g.addColorStop(0,'#000');g.addColorStop(1,'#0000');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H*0.45);
+  ctx.globalAlpha=a;ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='top';
+  ctx.shadowColor='#000c';ctx.shadowBlur=W*0.02;
+  const fs=W*0.085;ctx.font=`800 ${fs}px "Noto Sans JP",system-ui,sans-serif`;
+  let y=H*0.12;
+  if(title)wrap(title,W*0.88).forEach(l=>{ctx.fillText(l,W/2,y);y+=fs*1.25});
+  if(sub){ctx.font=`600 ${W*0.05}px "Noto Sans JP",system-ui,sans-serif`;ctx.fillText(sub,W/2,y+W*0.015)}
+  ctx.restore();
+}
+function drawCaption(W,H,lt,d,text){
+  if(!text)return;
+  const a=Math.min(1,lt/0.35,(d-lt)/0.3);if(a<=0)return;
+  ctx.save();
+  const fs=W*0.065;ctx.font=`800 ${fs}px "Noto Sans JP",system-ui,sans-serif`;
+  const lines=wrap(text,W*0.84),lh=fs*1.3,bh=lines.length*lh+fs*0.8;
+  const y0=H*0.80-bh/2;
+  ctx.globalAlpha=a*0.6;ctx.fillStyle='#000';
+  const r=fs*0.5,x0=W*0.06,w=W*0.88;
+  ctx.beginPath();ctx.roundRect?ctx.roundRect(x0,y0,w,bh,r):ctx.rect(x0,y0,w,bh);ctx.fill();
+  ctx.globalAlpha=a;ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='top';
+  lines.forEach((l,i)=>ctx.fillText(l,W/2,y0+fs*0.4+i*lh));
+  ctx.restore();
+}
+
+let wake=null;
+$('go').onclick=async()=>{
+  const V=vis();if(!V.length)return;
+  const hq=$('hq').checked,W=hq?1080:720,H=hq?1920:1280;
+  cv.width=W;cv.height=H;
+  $('go').disabled=true;$('result').classList.add('hide');$('prog').classList.remove('hide');
+  $('prog').scrollIntoView({behavior:'smooth'});
+  try{wake=await navigator.wakeLock?.request('screen')}catch(e){}
+
+  const mime=pickMime();
+  if(!mime){alert('このブラウザは動画の書き出しに対応していません。Chromeで開いてください。');$('go').disabled=false;return}
+
+  const AC=window.AudioContext||window.webkitAudioContext;
+  const ac=new AC();await ac.resume().catch(()=>{});
+  const dest=ac.createMediaStreamDestination();
+  const master=ac.createGain();master.connect(dest);
+  const keep=$('keep').checked,hasBgm=!!$('bgm').files[0];
+  const vgain=ac.createGain();vgain.gain.value=hasBgm?0.5:1;vgain.connect(master);
+
+  const useBeat=$('beat').checked&&beat;
+  const durs=getDurs(V),T=durs.reduce((a,b)=>a+b,0),FADE=useBeat?Math.min(0.25,beat.period/2):0.5;
+
+  let bgmSrc=null,bg=null;
+  if(hasBgm){
+    try{
+      let buf=beat&&beat.buffer;
+      if(!buf)buf=await ac.decodeAudioData(await $('bgm').files[0].arrayBuffer());
+      bgmSrc=ac.createBufferSource();bgmSrc.buffer=buf;bgmSrc.loop=true;
+      if(useBeat){ // 最初の拍を動画の頭に合わせ、ループも拍の整数倍にする
+        bgmSrc.loopStart=beat.offset;
+        bgmSrc.loopEnd=beat.offset+Math.max(1,Math.floor((buf.duration-beat.offset)/beat.period))*beat.period;
+      }
+      bg=ac.createGain();bgmSrc.connect(bg);bg.connect(master);
+    }catch(e){alert('BGMを読み込めませんでした。BGMなしで作ります。');bgmSrc=null}
+  }
+
+  const stream=cv.captureStream(30);
+  dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+  const rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:hq?10e6:6e6,audioBitsPerSecond:160000});
+  const chunks=[];rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  const done=new Promise(r=>rec.onstop=r);
+
+  const title=$('title').value.trim(),sub=$('sub').value.trim(),kb=$('kb').checked;
+  ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+
+  let cur=await prep(V[0],durs[0],keep,ac,vgain);
+  rec.start(500);
+  if(bgmSrc){
+    const now=ac.currentTime;
+    bg.gain.setValueAtTime(0.9,now);bg.gain.setValueAtTime(0.9,now+Math.max(0,T-1.5));
+    bg.gain.linearRampToValueAtTime(0,now+T);
+    bgmSrc.start(now,useBeat?beat.offset:0);
+  }
+  const t0=performance.now();
+  try{
+    let boundary=0; // 拍に揃えるため累積時間でクリップ区間を決める
+    for(let i=0;i<V.length;i++){
+      const it=V[i],d=durs[i],cstart=boundary;boundary+=d;
+      const nextP=i+1<V.length?prep(V[i+1],durs[i+1],keep,ac,vgain):null;
+      const dirX=(i%2?1:-1)*0.6,dirY=(i%3-1)*0.4;
+      if(cur.kind==='video')await cur.src.play().catch(()=>{});
+      while(true){
+        const gt=(performance.now()-t0)/1000,lt=gt-cstart;
+        if(lt>=d)break;
+        const alpha=Math.min(1,Math.max(0,lt)/FADE);
+        let zoom=1,px=0,py=0;
+        if(cur.kind==='image'&&kb){const p=Math.max(0,lt)/d;zoom=1.02+0.12*p;px=dirX*(p-0.5);py=dirY*(p-0.5)}
+        drawCover(cur.src,cur.w,cur.h,W,H,zoom,px,py,alpha);
+        drawCaption(W,H,Math.max(0,lt),d,it.caption.trim());
+        drawTitle(W,H,gt,title,sub);
+        if(gt>T-0.6){ctx.globalAlpha=Math.min(1,(gt-(T-0.6))/0.6);ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.globalAlpha=1}
+        $('bar').value=Math.min(1,gt/T);
+        $('st').textContent=`${i+1}/${V.length} を処理中… ${Math.min(T,gt).toFixed(0)}/${T.toFixed(0)}秒`;
+        await raf();
+      }
+      cur.close();
+      cur=nextP?await nextP:null;
+    }
+    const rest=T-(performance.now()-t0)/1000;if(rest>0)await wait(rest*1000);
+  }catch(e){alert('エラー：'+e.message)}
+  rec.stop();try{bgmSrc&&bgmSrc.stop()}catch(e){}
+  await done;
+  ac.close();wake&&wake.release().catch(()=>{});
+
+  const ext=mime.startsWith('video/mp4')?'mp4':'webm';
+  const blob=new Blob(chunks,{type:mime.split(';')[0]});
+  const url=URL.createObjectURL(blob);
+  $('out').src=url;
+  const d=new Date(),nm=`yama_${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}.${ext}`;
+  $('dl').href=url;$('dl').download=nm;
+  $('fmt').innerHTML=ext==='mp4'?`形式：MP4(${(blob.size/1048576).toFixed(1)}MB) → そのままTikTokに投稿できます`:`<span class="warn">形式：WebM(${(blob.size/1048576).toFixed(1)}MB)。TikTokで選べない場合があります。その場合はスマホ版Chromeで開き直してください。</span>`;
+  const file=new File([blob],nm,{type:blob.type});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    $('share').classList.remove('hide');
+    $('share').onclick=()=>navigator.share({files:[file],title:$('title').value||'登山動画'}).catch(()=>{});
+  }
+  $('prog').classList.add('hide');$('result').classList.remove('hide');
+  $('result').scrollIntoView({behavior:'smooth'});
+  $('go').disabled=false;
+};
+</script>
+</body>
+</html>
