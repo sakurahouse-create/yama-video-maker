@@ -13,7 +13,7 @@ h1{font-size:20px;margin:6px 0 2px}
 .chips button{padding:7px 13px;border-radius:999px;border:0;background:#2b4a3a;color:var(--ink);font-size:14px}
 .chips button.on{background:var(--acc);font-weight:700}
 canvas{width:100%;height:auto;display:block}
-.k{display:flex;gap:14px;font-size:13px;color:var(--mute);margin:6px 0}
+.k{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mute);margin:6px 0}
 .k i{display:inline-block;width:14px;height:3px;vertical-align:middle;margin-right:4px}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:7px 4px;text-align:right;border-bottom:1px solid var(--line)}
@@ -26,15 +26,21 @@ tr{cursor:pointer}
 h2{font-size:16px;margin:0 0 8px}
 </style></head><body>
 <h1>⛰ 山の積雪グラフ</h1>
-<div class="sub">中国山地の、登った山の積雪と降雪(実績14日＋予報10日)</div>
+<div class="sub">中国山地の、登った山の積雪と降雪(実績10日＋予報10日)</div>
 
 <div class="card">
   <div class="chips" id="chips"></div>
 </div>
 
 <div class="card">
+  <h2>行く日</h2>
+  <div class="chips" id="go"><button id="gSat">今度の土曜</button><button id="gSun">今度の日曜</button><button id="gClr">なし</button></div>
+  <input id="goday" type="date" style="margin-top:8px;font:inherit;padding:8px;border-radius:8px;border:1px solid #3a5a49;background:#0f1d17;color:#e8f1ea;width:100%">
+</div>
+
+<div class="card">
   <h2 id="ttl">—</h2>
-  <div class="k"><span><i style="background:var(--snow)"></i>積雪(cm)</span><span><i style="background:var(--fall)"></i>1日の降雪(cm)</span><span>｜縦線＝今日</span></div>
+  <div class="k"><span><i style="background:var(--snow)"></i>積雪(cm)</span><span><i style="background:var(--fall)"></i>1日の降雪(cm)</span><span>｜白線＝今日</span><span style="color:#ffb27a">橙線＝行く日</span></div>
   <canvas id="c1" width="680" height="300"></canvas>
   <div class="note" id="msg"></div>
 </div>
@@ -62,30 +68,36 @@ const M=[
  {n:'道後山',lat:35.110,lon:133.330,h:1271},
  {n:'三瓶山',lat:35.135,lon:132.622,h:1126}
 ];
-const cache={};let cur=0;
+const cache={};let cur=0;let goDay='';try{goDay=localStorage.getItem('goDay')||''}catch(e){}
 async function load(m){
   if(cache[m.n])return cache[m.n];
-  const u=`https://api.open-meteo.com/v1/forecast?latitude=${m.lat}&longitude=${m.lon}&elevation=${m.h}&hourly=snowfall,snow_depth&daily=snowfall_sum&past_days=14&forecast_days=10&timezone=Asia%2FTokyo`;
+  const u=`https://api.open-meteo.com/v1/forecast?latitude=${m.lat}&longitude=${m.lon}&elevation=${m.h}&hourly=snowfall,snow_depth&daily=snowfall_sum&past_days=10&forecast_days=10&timezone=Asia%2FTokyo`;
   const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);
   const j=await r.json();
   const days=j.daily.time,fall=j.daily.snowfall_sum.map(v=>v==null?0:v);
   // 積雪は各日の正午の値(cm)
   const depth=days.map(d=>{const i=j.hourly.time.indexOf(d+'T12:00');const v=i>=0?j.hourly.snow_depth[i]:null;return v==null?null:v*100});
   const today=new Date();const ts=today.getFullYear()+'-'+String(today.getMonth()+1).padStart(2,'0')+'-'+String(today.getDate()).padStart(2,'0');
-  let ti=days.indexOf(ts);if(ti<0)ti=14;
+  let ti=days.indexOf(ts);if(ti<0)ti=10;
   return cache[m.n]={days,fall,depth,ti};
 }
 function draw(m,D){
   const cv=$('c1'),g=cv.getContext('2d'),W=cv.width,H=cv.height;
   g.clearRect(0,0,W,H);
-  const L=44,R=14,T=14,B=34,pw=W-L-R,ph=H-T-B,n=D.days.length;
+  const L=44,R=14,T=14,B=44,pw=W-L-R,ph=H-T-B,n=D.days.length;
   const maxv=Math.max(10,...D.depth.filter(v=>v!=null),...D.fall)*1.15;
   const X=i=>L+pw*i/(n-1),Y=v=>T+ph*(1-v/maxv);
   g.font='13px system-ui';g.fillStyle='#9bb5a4';g.strokeStyle='#2f4a3b';g.lineWidth=1;
   const step=maxv>200?50:maxv>80?20:maxv>40?10:5;
   for(let v=0;v<=maxv;v+=step){g.beginPath();g.moveTo(L,Y(v));g.lineTo(W-R,Y(v));g.stroke();g.textAlign='right';g.fillText(Math.round(v),L-6,Y(v)+4)}
+  const wd=d=>new Date(d+'T00:00:00').getDay(),colw=pw/(n-1);
+  D.days.forEach((d,i)=>{const w=wd(d);if(w===0||w===6){g.fillStyle=w===6?'rgba(100,170,255,0.16)':'rgba(255,110,110,0.16)';g.fillRect(X(i)-colw/2,T,colw,ph)}});
   g.textAlign='center';
-  D.days.forEach((d,i)=>{if(i%3===0||i===n-1){const p=d.split('-');g.fillText(+p[1]+'/'+(+p[2]),X(i),H-12)}});
+  D.days.forEach((d,i)=>{const p=d.split('-'),w=wd(d);g.fillStyle=w===6?'#8fc2ff':w===0?'#ff9b9b':'#9bb5a4';
+    g.fillText(i===0||+p[2]===1?(+p[1]+'/'+(+p[2])):String(+p[2]),X(i),H-17);
+    if(w===0||w===6)g.fillText(w===6?'土':'日',X(i),H-3)});
+  if(goDay){const gi=D.days.indexOf(goDay);if(gi>=0){g.strokeStyle='#ffb27a';g.lineWidth=3;g.beginPath();g.moveTo(X(gi),T);g.lineTo(X(gi),T+ph);g.stroke();g.fillStyle='#ffb27a';g.textAlign='center';g.fillText('行く日',Math.min(Math.max(X(gi),L+22),W-R-22),T+12)}}
+  g.fillStyle='#9bb5a4';g.lineWidth=1;
   // 予報エリアを少し明るく
   g.fillStyle='rgba(255,255,255,0.05)';g.fillRect(X(D.ti),T,W-R-X(D.ti),ph);
   g.strokeStyle='#e8f1ea';g.setLineDash([4,4]);g.beginPath();g.moveTo(X(D.ti),T);g.lineTo(X(D.ti),T+ph);g.stroke();g.setLineDash([]);
@@ -102,13 +114,20 @@ async function show(i){
   $('ttl').textContent=`${m.n}(標高${m.h}m付近)`;$('msg').textContent='読み込み中…';$('msg').className='note';
   try{const D=await load(m);if(cur!==i)return;draw(m,D);
     const now=D.depth[D.ti],mx=Math.max(...D.depth.filter(v=>v!=null));
-    $('msg').textContent=`今日の積雪の目安 ${f1(now)}cm / 期間中の最大 ${f1(mx)}cm / 今後7日の降雪合計 ${f1(sum(D.fall,D.ti+1,D.ti+8))}cm`;
+    $('msg').textContent=`今日の積雪の目安 ${f1(now)}cm / 期間中の最大 ${f1(mx)}cm / 今後7日の降雪合計 ${f1(sum(D.fall,D.ti+1,D.ti+8))}cm`+goMsg(D);
   }catch(e){$('msg').textContent='データを取得できませんでした('+e.message+')。通信状況を確認して、もう一度開いてください。';$('msg').className='note err'}
 }
+const WN='日月火水木金土';
+function goMsg(D){if(!goDay)return '';const i=D.days.indexOf(goDay);const w=WN[new Date(goDay+'T00:00:00').getDay()];const p=goDay.split('-');
+  if(i<0)return ` / 行く日(${+p[1]}/${+p[2]} ${w})は予報の範囲外です(今日から10日先まで)`;
+  return ` / 行く日(${+p[1]}/${+p[2]} ${w})の積雪の目安 ${f1(D.depth[i])}cm・その日の降雪 ${f1(D.fall[i])}cm`}
+function setGo(d){goDay=d;$('goday').value=d;try{d?localStorage.setItem('goDay',d):localStorage.removeItem('goDay')}catch(e){}show(cur)}
+function nextDow(w){const t=new Date();let k=(w-t.getDay()+7)%7;t.setDate(t.getDate()+k);return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')}
 const sum=(a,s,e)=>a.slice(s,e).reduce((x,y)=>x+(y||0),0);
 function init(){
   M.forEach((m,i)=>{const b=document.createElement('button');b.textContent=m.n;b.onclick=()=>show(i);$('chips').appendChild(b);
     const tr=$('tbl').tBodies[0].insertRow();tr.innerHTML=`<td>${m.n}</td><td>${m.h}m</td><td>…</td><td>…</td><td>…</td>`;tr.onclick=()=>show(i)});
+  $('goday').value=goDay;$('goday').onchange=e=>setGo(e.target.value);$('gSat').onclick=()=>setGo(nextDow(6));$('gSun').onclick=()=>setGo(nextDow(0));$('gClr').onclick=()=>setGo('');
   show(0);
   // 一覧は順に取得して埋める
   (async()=>{for(let i=0;i<M.length;i++){try{const D=await load(M[i]);const c=$('tbl').tBodies[0].rows[i].cells;
