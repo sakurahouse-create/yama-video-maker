@@ -381,7 +381,7 @@ async function wcRecorder(W,H,hq,ac,dest){
   const FPS=30,sr=ac.sampleRate;
   let vcfg=null;
   for(const c of ['avc1.640032','avc1.4d0032','avc1.42003e']){
-    const cfg={codec:c,width:W,height:H,bitrate:hq?10e6:6e6,framerate:FPS,avc:{format:'avc'}};
+    const cfg={codec:c,width:W,height:H,bitrate:hq?7e6:4.5e6,framerate:FPS,avc:{format:'avc'}};
     try{if((await VideoEncoder.isConfigSupported(cfg)).supported){vcfg=cfg;break}}catch(e){}
   }
   if(!vcfg)return null;
@@ -536,7 +536,12 @@ $('go').onclick=async()=>{
   const file=new File([blob],nm,{type:blob.type});
   if(navigator.canShare&&navigator.canShare({files:[file]})){
     $('share').classList.remove('hide');
-    $('share').onclick=()=>navigator.share({files:[file],title:$('title').value||'登山動画'}).catch(()=>{});
+    $('share').onclick=async()=>{
+      const b=$('share'),o=b.textContent;b.disabled=true;b.textContent='共有を開いています…';
+      try{await navigator.share({files:[file]})}
+      catch(e){if(e.name!=='AbortError')alert('この端末では共有できませんでした（'+e.name+'）。「保存する」で端末に保存してから、TikTokアプリの「＋」→「アップロード」で選んでください。')}
+      b.disabled=false;b.textContent=o;
+    };
   }
   $('prog').classList.add('hide');$('result').classList.remove('hide');
   $('result').scrollIntoView({behavior:'smooth'});
