@@ -173,45 +173,46 @@ async function addFiles(files){
 
 // ---- フォルダから日付で選ぶ(対応ブラウザのみ) ----
 let pool=[];
+function nameKey(n){const m=n.match(/(?:^|[^0-9])(20\d{2})[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\d|3[01])(?:[^0-9]|$)/);return m?`${m[1]}-${m[2]}-${m[3]}`:null}
 async function scanDir(dir,depth,out){
   for await(const [name,h] of dir.entries()){
     if(name.startsWith('.'))continue;
     if(h.kind==='directory'){if(depth<3)await scanDir(h,depth+1,out)}
-    else if(/\.(jpe?g|png|webp|mp4|mov|m4v|3gp|webm)$/i.test(name))out.push(h);
+    else if(/\.(jpe?g|png|webp|mp4|mov|m4v|3gp|webm)$/i.test(name))out.push({h,k:nameKey(name)});
   }
 }
-async function loadHandles(hs,onProg){
-  const P=24;let done=0;
-  for(let i=0;i<hs.length;i+=P){
-    const files=await Promise.all(hs.slice(i,i+P).map(h=>h.getFile().catch(()=>null)));
-    files.forEach(f=>{if(f)pool.push(f)});
-    done=Math.min(hs.length,i+P);onProg(done,hs.length);
+async function resolveUnknown(list,onProg){
+  const P=24;
+  for(let i=0;i<list.length;i+=P){
+    await Promise.all(list.slice(i,i+P).map(async e=>{try{const f=await e.h.getFile();e.k=dkey(f.lastModified)}catch(_){e.k=null}}));
+    onProg(Math.min(list.length,i+P),list.length);
   }
 }
 function showPool(){
   const m=new Map();
-  pool.forEach(f=>{const k=dkey(f.lastModified);if(!m.has(k))m.set(k,[]);m.get(k).push(f)});
+  pool.forEach(e=>{if(!e.k)return;if(!m.has(e.k))m.set(e.k,[]);m.get(e.k).push(e)});
   const keys=[...m.keys()].sort().reverse();
   const P=$('pooldates');P.innerHTML='';
   if(!keys.length){P.textContent='このフォルダに写真・動画が見つかりませんでした';return}
+  const addDay=async k=>{const fs=await Promise.all(m.get(k).map(e=>e.h.getFile().catch(()=>null)));await addFiles(fs.filter(Boolean))};
   keys.slice(0,12).forEach(k=>{
     const b=document.createElement('button');b.textContent=`${dlabel(k)} (${m.get(k).length}件)を追加`;
-    b.onclick=async()=>{b.disabled=true;b.textContent='追加中…';await addFiles(m.get(k));b.textContent=`${dlabel(k)} 追加済み`};
+    b.onclick=async()=>{b.disabled=true;b.textContent='追加中…';await addDay(k);b.textContent=`${dlabel(k)} 追加済み`};
     P.appendChild(b);
   });
   $('pdwrap').classList.remove('hide');
   $('pickdate').min=keys[keys.length-1];$('pickdate').max=keys[0];
-  $('pickdate').onchange=async()=>{const L=m.get($('pickdate').value);if(!L){alert('その日の写真・動画は、選んだフォルダにありません');return}await addFiles(L)};
+  $('pickdate').onchange=async()=>{const k=$('pickdate').value;if(!m.get(k)){alert('その日の写真・動画は、選んだフォルダにありません');return}await addDay(k)};
 }
 if(window.showDirectoryPicker){$('dirbtn').classList.remove('hide');$('dirnote').classList.remove('hide')}
 $('dirbtn').onclick=async()=>{
   try{
     const dir=await showDirectoryPicker({mode:'read'});
     $('pooldates').textContent='フォルダを調べています…';
-    pool=[];const hs=[];await scanDir(dir,0,hs);
-    let last=0;
-    await loadHandles(hs,(d,n)=>{$('poolprog').textContent='日付を調べています… '+d+' / '+n+'件';if(Date.now()-last>1500){last=Date.now();showPool()}});
+    pool=[];await scanDir(dir,0,pool);
     $('poolprog').textContent='';showPool();
+    const unk=pool.filter(e=>!e.k);
+    if(unk.length){let last=0;await resolveUnknown(unk,(d,n)=>{$('poolprog').textContent='日付が名前にない '+n+'件を調べています… '+d+' / '+n;if(Date.now()-last>1500){last=Date.now();showPool()}});$('poolprog').textContent='';showPool()}
   }catch(e){
     $('pooldates').textContent=e.name==='AbortError'?'':'フォルダを開けませんでした。「写真・動画を追加」から選んでください。('+e.name+')';
   }
