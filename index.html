@@ -421,6 +421,7 @@ function renderFx(){
   });
   $('fxnote').textContent=fxMode==='auto'?'「おまかせ」は、写真・動画ごとに明るさや色(雪・青空・紅葉・森など)を調べて、合う加工を自動で選びます。':'';
 }
+renderFx();
 function wrap(text,maxW){
   const out=[];
   for(const para of text.split('\n')){
