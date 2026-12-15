@@ -58,6 +58,7 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
     <input id="file" type="file" accept="image/*,video/*" multiple hidden>
   </label>
   <div class="note" style="margin-top:6px">何日分かまとめて選んでOK。下の日付ボタンで、使う日だけに絞れます。</div>
+  <button id="dirlast" class="hide" style="width:100%;margin-top:10px"></button>
   <button id="dirbtn" class="hide" style="width:100%;margin-top:10px">📁 フォルダから日付で選ぶ(その日の写真・動画を全部)</button>
   <div class="note hide" id="dirnote" style="margin-top:6px">カメラの写真フォルダ(DCIM → Camera など)を選ぶと、日付ごとにまとめて追加できます。</div>
   <div class="note" id="poolprog"></div>
@@ -191,11 +192,11 @@ async function addFiles(files){
 // ---- フォルダから日付で選ぶ(対応ブラウザのみ) ----
 let pool=[];
 function nameKey(n){const m=n.match(/(?:^|[^0-9])(20\d{2})[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\d|3[01])(?:[^0-9]|$)/);return m?`${m[1]}-${m[2]}-${m[3]}`:null}
-async function scanDir(dir,depth,out){
+async function scanDir(dir,depth,out,pre=''){
   for await(const [name,h] of dir.entries()){
     if(name.startsWith('.'))continue;
-    if(h.kind==='directory'){if(depth<3)await scanDir(h,depth+1,out)}
-    else if(/\.(jpe?g|png|webp|mp4|mov|m4v|3gp|webm)$/i.test(name))out.push({h,k:nameKey(name)});
+    if(h.kind==='directory'){if(depth<3)await scanDir(h,depth+1,out,pre+name+'/')}
+    else if(/\.(jpe?g|png|webp|mp4|mov|m4v|3gp|webm)$/i.test(name))out.push({h,k:nameKey(name),p:pre+name});
   }
 }
 async function resolveUnknown(list,onProg){
@@ -222,18 +223,56 @@ function showPool(){
   $('pickdate').onchange=async()=>{const k=$('pickdate').value;if(!m.get(k)){alert('その日の写真・動画は、選んだフォルダにありません');return}await addDay(k)};
 }
 if(window.showDirectoryPicker){$('dirbtn').classList.remove('hide');$('dirnote').classList.remove('hide')}
+// ---- 前回の結果を記録(IndexedDB)。2回目からは新しい写真だけ確認 ----
+const idb=(mode,fn)=>new Promise((res,rej)=>{
+  const r=indexedDB.open('yama-video-maker',1);
+  r.onupgradeneeded=()=>r.result.createObjectStore('kv');
+  r.onerror=()=>rej(r.error);
+  r.onsuccess=()=>{const t=r.result.transaction('kv',mode),st=t.objectStore('kv');const q=fn(st);t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error)};
+});
+const dbGet=k=>idb('readonly',st=>st.get(k)).catch(()=>null);
+const dbSet=(k,v)=>idb('readwrite',st=>st.put(v,k)).catch(()=>null);
+async function runScan(dir,saved){
+  $('pooldates').textContent='フォルダを調べています…';
+  pool=[];await scanDir(dir,0,pool);
+  const old=(saved&&saved.cache)||{};
+  let reused=0;
+  pool.forEach(e=>{if(!e.k&&old[e.p]){e.k=old[e.p];reused++}});
+  $('poolprog').textContent='';showPool();
+  const unk=pool.filter(e=>!e.k);
+  if(unk.length){let last=0;await resolveUnknown(unk,(d,n)=>{$('poolprog').textContent=(reused?'新しい ':'日付が名前にない ')+n+'件を調べています… '+d+' / '+n;if(Date.now()-last>1500){last=Date.now();showPool()}});$('poolprog').textContent='';showPool()}
+  // 記録を保存(日付が名前にないものだけ覚えれば足りる)
+  const cache={};pool.forEach(e=>{if(e.k&&!nameKey(e.p.split('/').pop()))cache[e.p]=e.k});
+  const prevN=saved&&saved.count||0;
+  await dbSet('dir',{handle:dir,cache,count:pool.length,at:Date.now()});
+  $('poolprog').textContent=saved?`前回(${prevN}件)から、新しい写真・動画は ${Math.max(0,pool.length-prevN)}件でした。`:'';
+  showSaved();
+}
+async function showSaved(){
+  const sv=await dbGet('dir');const b=$('dirlast');
+  if(sv&&sv.handle){b.textContent=`🔄 前回のフォルダ「${sv.handle.name}」を開く(新しいものだけ確認)`;b.classList.remove('hide')}
+  else b.classList.add('hide');
+}
+$('dirlast').onclick=async()=>{
+  try{
+    const sv=await dbGet('dir');if(!sv||!sv.handle)return;
+    let perm=await sv.handle.queryPermission({mode:'read'});
+    if(perm!=='granted')perm=await sv.handle.requestPermission({mode:'read'});
+    if(perm!=='granted'){$('pooldates').textContent='フォルダの許可が必要です。「フォルダから日付で選ぶ」を押してください。';return}
+    await runScan(sv.handle,sv);
+  }catch(e){$('pooldates').textContent='前回のフォルダを開けませんでした。「フォルダから日付で選ぶ」で選び直してください。('+e.name+')'}
+};
 $('dirbtn').onclick=async()=>{
   try{
     const dir=await showDirectoryPicker({mode:'read'});
-    $('pooldates').textContent='フォルダを調べています…';
-    pool=[];await scanDir(dir,0,pool);
-    $('poolprog').textContent='';showPool();
-    const unk=pool.filter(e=>!e.k);
-    if(unk.length){let last=0;await resolveUnknown(unk,(d,n)=>{$('poolprog').textContent='日付が名前にない '+n+'件を調べています… '+d+' / '+n;if(Date.now()-last>1500){last=Date.now();showPool()}});$('poolprog').textContent='';showPool()}
+    const sv=await dbGet('dir');
+    let same=false;try{same=!!(sv&&sv.handle&&await sv.handle.isSameEntry(dir))}catch(_){}
+    await runScan(dir,same?sv:null);
   }catch(e){
     $('pooldates').textContent=e.name==='AbortError'?'':'フォルダを開けませんでした。「写真・動画を追加」から選んでください。('+e.name+')';
   }
 };
+if(window.showDirectoryPicker)showSaved();
 
 const vis=()=>items.filter(i=>!dateFilter||dkey(i.time)===dateFilter);
 
