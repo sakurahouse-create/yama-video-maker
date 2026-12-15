@@ -41,6 +41,11 @@ input[type=date]{font:inherit;padding:8px;border-radius:8px;border:1px solid #3a
 progress{width:100%;height:10px;accent-color:var(--acc)}
 #result video{width:100%;max-width:300px;display:block;margin:8px auto;border-radius:10px}
 .hide{display:none}
+#fxs{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 4px}
+.fx{width:72px;text-align:center;font-size:12px;cursor:pointer;color:var(--mute)}
+.fx .th{width:72px;height:72px;border-radius:10px;background:#0f1d17 center/cover;border:3px solid transparent;display:flex;align-items:center;justify-content:center;font-size:26px}
+.fx.on .th{border-color:var(--acc)}
+.fx.on{color:#fff;font-weight:700}
 </style>
 </head>
 <body>
@@ -83,6 +88,9 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
   <input id="pd" type="range" min="1.5" max="6" step="0.5" value="3">
   <label>動画1本あたりの長さ：<b id="vv">4.0</b>秒(目安)</label>
   <input id="vd" type="range" min="2" max="10" step="0.5" value="4">
+  <label>雰囲気(フィルター)</label>
+  <div id="fxs"></div>
+  <div class="note" id="fxnote" style="margin-bottom:8px"></div>
   <div class="chk"><input id="kb" type="checkbox" checked><label for="kb" style="margin:0">写真をゆっくりズーム(ケンバーンズ)</label></div>
   <div class="chk"><input id="hq" type="checkbox"><label for="hq" style="margin:0">高画質 1080×1920(オフは 720×1280・軽い。「共有」で送るならオフ推奨)</label></div>
 </div>
@@ -231,7 +239,7 @@ function renderDates(){
 }
 
 function render(){
-  renderDates();
+  renderDates();renderFx();
   const L=$('list');L.innerHTML='';
   const V=vis();
   V.forEach((it,i)=>{
@@ -331,7 +339,7 @@ async function prep(it,len,keepAudio,ac,vgain){
   if(it.type==='image'){
     const bmp=await createImageBitmap(it.file,{imageOrientation:'from-image'}).catch(async()=>{
       const im=new Image();im.src=it.url;await im.decode();return im});
-    return {kind:'image',src:bmp,w:bmp.width,h:bmp.height,close(){bmp.close&&bmp.close()}};
+    return {kind:'image',src:bmp,w:bmp.width,h:bmp.height,fx:fxMode==='auto'?autoFx(bmp):FXP[fxMode],close(){bmp.close&&bmp.close()}};
   }
   const v=document.createElement('video');
   v.src=it.url;v.playsInline=true;v.preload='auto';
@@ -342,13 +350,76 @@ async function prep(it,len,keepAudio,ac,vgain){
   const start=v.duration>len+1?Math.min(v.duration*0.2,v.duration-len-0.2):0;
   v.currentTime=start;
   await new Promise(r=>{v.onseeked=r;setTimeout(r,1500)});
-  return {kind:'video',src:v,w:v.videoWidth,h:v.videoHeight,close(){v.pause();try{node&&node.disconnect()}catch(e){}v.removeAttribute('src');v.load()}};
+  return {kind:'video',src:v,w:v.videoWidth,h:v.videoHeight,fx:fxMode==='auto'?autoFx(v):FXP[fxMode],close(){v.pause();try{node&&node.disconnect()}catch(e){}v.removeAttribute('src');v.load()}};
 }
 
-function drawCover(src,sw,sh,W,H,zoom,px,py,alpha){
+// ---- フィルター(雰囲気) ----
+const FXP={
+  none:{n:'なし'},
+  auto:{n:'おまかせ',auto:true},
+  vivid:{n:'鮮やか',filter:'saturate(1.35) contrast(1.1) brightness(1.03)',vig:0.2},
+  warm:{n:'暖色',filter:'sepia(.2) saturate(1.25) contrast(1.06) hue-rotate(-8deg)',wash:'#ff9a3c',wa:.22,vig:.3},
+  sky:{n:'青空',filter:'saturate(1.25) contrast(1.08) hue-rotate(6deg) brightness(1.02)',wash:'#3a8dff',wa:.2,vig:.25},
+  film:{n:'フィルム',filter:'sepia(.28) contrast(1.12) saturate(.9) brightness(1.02)',wash:'#ffb070',wa:.12,vig:.45},
+  mono:{n:'モノクロ',filter:'grayscale(1) contrast(1.2)',vig:.35},
+  cine:{n:'シネマ',filter:'contrast(1.2) saturate(.8) sepia(.1) brightness(.98)',wash:'#2a6f86',wa:.22,vig:.5}
+};
+let fxMode='none';
+const canFilter=(()=>{try{return 'filter' in document.createElement('canvas').getContext('2d')}catch(e){return false}})();
+let tmpC=null;
+function fxCss(f){return f.filter||'none'}
+// 写真・動画の色合いを調べて、合う加工を選ぶ
+function autoFx(src){
+  const c=document.createElement('canvas');c.width=c.height=24;
+  const g=c.getContext('2d',{willReadFrequently:true});
+  try{g.drawImage(src,0,0,24,24)}catch(e){return {filter:'saturate(1.2) contrast(1.08)',vig:.25,mood:'標準'}}
+  const d=g.getImageData(0,0,24,24).data;
+  let L=0,S=0,sky=0,warm=0,green=0,snow=0,n=0;
+  for(let y=0;y<24;y++)for(let x=0;x<24;x++){
+    const i=(y*24+x)*4,r=d[i],gg=d[i+1],b=d[i+2],mx=Math.max(r,gg,b),mn=Math.min(r,gg,b);
+    const l=(0.3*r+0.59*gg+0.11*b)/255,sat=mx?(mx-mn)/mx:0;
+    L+=l;S+=sat;n++;
+    if(l>.72&&sat<.14)snow++;
+    else if(b>r+12&&b>=gg&&y<14)sky++;
+    else if(r>b+30&&r>=gg*0.95)warm++;
+    else if(gg>r+8&&gg>b+8)green++;
+  }
+  L/=n;S/=n;snow/=n;sky/=n;warm/=n;green/=n;
+  let br=1,co=1.08,sa=1.15,se=0,wash=null,wa=0,vig=.3,mood='標準';
+  if(L<.28){br=1.3;co=1.1}else if(L<.4)br=1.15;else if(L>.78){br=.95;co=1.1}
+  if(S<.16){co+=.12;sa=1.4;mood='もや・曇りをくっきり'}
+  if(snow>.3){sa=1.05;co=Math.max(co,1.12);wash='#9cc8ff';wa=.25;vig=.2;mood='雪・白い景色'}
+  else if(sky>.22){sa=1.3;wash='#3a8dff';wa=.18;mood='青空'}
+  else if(warm>.3){sa=1.3;se=.1;wash='#ff9a3c';wa=.22;vig=.35;mood='紅葉・暖かい色'}
+  else if(green>.3){sa=1.28;co=Math.max(co,1.1);wash='#58c46a';wa=.14;mood='新緑・森'}
+  return {filter:`brightness(${br}) contrast(${co.toFixed(2)}) saturate(${sa}) sepia(${se})`,wash,wa,vig,mood};
+}
+function drawCover(src,sw,sh,W,H,zoom,px,py,alpha,fx){
   const s=Math.max(W/sw,H/sh)*zoom,dw=sw*s,dh=sh*s;
   const x=(W-dw)/2+px*(dw-W)/2,y=(H-dh)/2+py*(dh-H)/2;
-  ctx.globalAlpha=alpha;ctx.drawImage(src,x,y,dw,dh);ctx.globalAlpha=1;
+  if(!fx||!canFilter||(!fx.filter&&!fx.wash&&!fx.vig)){ctx.globalAlpha=alpha;ctx.drawImage(src,x,y,dw,dh);ctx.globalAlpha=1;return}
+  if(!tmpC||tmpC.width!==W||tmpC.height!==H){tmpC=document.createElement('canvas');tmpC.width=W;tmpC.height=H}
+  const t=tmpC.getContext('2d');
+  t.globalCompositeOperation='source-over';t.globalAlpha=1;t.filter='none';t.clearRect(0,0,W,H);
+  t.filter=fxCss(fx);t.drawImage(src,x,y,dw,dh);t.filter='none';
+  if(fx.wash){t.globalCompositeOperation='soft-light';t.globalAlpha=fx.wa;t.fillStyle=fx.wash;t.fillRect(0,0,W,H);t.globalCompositeOperation='source-over';t.globalAlpha=1}
+  if(fx.vig){const g=t.createRadialGradient(W/2,H/2,Math.min(W,H)*0.45,W/2,H/2,Math.hypot(W,H)*0.55);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,`rgba(0,0,0,${fx.vig})`);t.fillStyle=g;t.fillRect(0,0,W,H)}
+  ctx.globalAlpha=alpha;ctx.drawImage(tmpC,0,0);ctx.globalAlpha=1;
+}
+function renderFx(){
+  const B=$('fxs');B.innerHTML='';
+  if(!canFilter){$('fxnote').textContent='この端末のブラウザはフィルターに対応していません。';return}
+  const first=items[0];
+  Object.entries(FXP).forEach(([k,p])=>{
+    const d=document.createElement('div');d.className='fx'+(fxMode===k?' on':'');
+    const th=document.createElement('div');th.className='th';
+    if(first&&first.type==='image'&&!p.auto){th.style.backgroundImage=`url(${first.url})`;th.style.filter=p.filter||'none'}
+    else if(first&&first.type==='image'&&p.auto){th.style.backgroundImage=`url(${first.url})`;th.textContent='✨'}
+    else th.textContent=p.auto?'✨':'・';
+    d.appendChild(th);d.appendChild(document.createTextNode(p.n));
+    d.onclick=()=>{fxMode=k;renderFx()};B.appendChild(d);
+  });
+  $('fxnote').textContent=fxMode==='auto'?'「おまかせ」は、写真・動画ごとに明るさや色(雪・青空・紅葉・森など)を調べて、合う加工を自動で選びます。':'';
 }
 function wrap(text,maxW){
   const out=[];
@@ -519,7 +590,7 @@ $('go').onclick=async()=>{
         const alpha=Math.min(1,Math.max(0,lt)/FADE);
         let zoom=1,px=0,py=0;
         if(cur.kind==='image'&&kb){const p=Math.max(0,lt)/d;zoom=1.02+0.12*p;px=dirX*(p-0.5);py=dirY*(p-0.5)}
-        drawCover(cur.src,cur.w,cur.h,W,H,zoom,px,py,alpha);
+        drawCover(cur.src,cur.w,cur.h,W,H,zoom,px,py,alpha,cur.fx);
         drawCaption(W,H,Math.max(0,lt),d,it.caption.trim());
         drawTitle(W,H,gt,title,sub);
         if(gt>T-0.6){ctx.globalAlpha=Math.min(1,(gt-(T-0.6))/0.6);ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.globalAlpha=1}
