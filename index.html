@@ -65,6 +65,8 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
   <label id="pdwrap" class="hide">日付を指定して追加<input id="pickdate" type="date"></label>
   <div id="dates"></div>
   <div id="list"></div>
+  <div class="chk" style="margin-top:10px"><input id="smart" type="checkbox" checked><label for="smart" style="margin:0">🧹 写真を自動で整理(スクリーンショット除外・似た写真は短く/省略)</label></div>
+  <div id="smartmsg" class="note"></div>
   <div id="sum" class="note" style="margin-top:8px"></div>
 </div>
 
@@ -168,6 +170,7 @@ async function exifDate(file){
 $('pd').oninput=()=>{$('pv').textContent=(+$('pd').value).toFixed(1);summary()};
 $('vd').oninput=()=>{$('vv').textContent=(+$('vd').value).toFixed(1);summary()};
 $('beat').onchange=summary;
+$('smart').onchange=()=>{render();summary()};
 
 $('file').onchange=async e=>{const files=[...e.target.files];e.target.value='';await addFiles(files)};
 async function addFiles(files){
@@ -254,7 +257,8 @@ function render(){
     const m=document.createElement(it.type==='video'?'video':'img');
     m.src=it.url;if(it.type==='video'){m.muted=true;m.preload='metadata';m.playsInline=true}
     d.appendChild(m);
-    const t=document.createElement('span');t.className='tag';t.textContent=it.type==='video'?'🎞 動画':(i+1);d.appendChild(t);
+    if($('smart').checked&&it._skip)d.style.opacity='.35';
+    const t=document.createElement('span');t.className='tag';t.textContent=($('smart').checked&&it._skip)?('除外：'+it._skip):it.type==='video'?'🎞 動画':(i+1);d.appendChild(t);
     const c=document.createElement('div');c.className='ctl';
     for(const [lbl,fn] of [['▲',()=>mv(it,-1)],['▼',()=>mv(it,1)],['✕',()=>rm(it)]]){
       const b=document.createElement('button');b.textContent=lbl;b.onclick=fn;c.appendChild(b)}
@@ -274,8 +278,114 @@ function mv(it,d){
 }
 function rm(it){URL.revokeObjectURL(it.url);items.splice(items.indexOf(it),1);render()}
 
+// ---- 写真の自動整理(スクリーンショット除外・似た写真は短く/省く) ----
+const JUNK_NAME=/screenshot|screen[-_ ]?shot|screen[-_ ]?record|スクリーンショット|スクショ|画面収録|^line_|received_|fb_img|messenger/i;
+async function analyzeImg(it){
+  if(it._a)return it._a;
+  const a={ok:false};
+  try{
+    const b=await createImageBitmap(it.file,{resizeWidth:128,resizeQuality:'low'});
+    const S=64,c=document.createElement('canvas');c.width=c.height=S;const x=c.getContext('2d',{willReadFrequently:true});
+    x.drawImage(b,0,0,S,S);
+    const asp=b.height/b.width;b.close&&b.close();
+    const d=x.getImageData(0,0,S,S).data;
+    const set=new Set();let flat=0,edge=0,pairs=0,sum=0,sum2=0;
+    for(let y=0;y<S;y++)for(let xx=0;xx<S;xx++){
+      const i=(y*S+xx)*4,r=d[i],g=d[i+1],bl=d[i+2];
+      set.add((r>>4)<<8|(g>>4)<<4|(bl>>4));
+      const L=0.3*r+0.59*g+0.11*bl;sum+=L;sum2+=L*L;
+      if(xx<S-1){const j=i+4;pairs++;const df=Math.max(Math.abs(r-d[j]),Math.abs(g-d[j+1]),Math.abs(bl-d[j+2]));if(df<=1)flat++;else if(df>70)edge++}
+    }
+    const n=S*S,mean=sum/n,std=Math.sqrt(Math.max(0,sum2/n-mean*mean));
+    const sig=new Float32Array(192);
+    for(let by=0;by<8;by++)for(let bx=0;bx<8;bx++){
+      let r=0,g=0,bl=0;
+      for(let y=0;y<8;y++)for(let xx=0;xx<8;xx++){const i=((by*8+y)*S+bx*8+xx)*4;r+=d[i];g+=d[i+1];bl+=d[i+2]}
+      const k=(by*8+bx)*3;sig[k]=r/64;sig[k+1]=g/64;sig[k+2]=bl/64;
+    }
+    Object.assign(a,{ok:true,uniq:set.size,flat:flat/pairs,edge:edge/pairs,mean,std,asp,sig});
+  }catch(e){}
+  it._a=a;return a;
+}
+function junkReason(it,a){
+  const nm=it.file.name||'';
+  if(JUNK_NAME.test(nm))return 'スクリーンショット';
+  if(!a.ok)return null;
+  const tall=Math.max(a.asp,1/a.asp)>=1.9;
+  if(/png$/i.test(nm)&&tall)return 'スクリーンショット';
+  if(a.flat>0.8&&a.uniq<30&&a.edge>0.03)return '画面・図・書類';
+  if(a.mean<10&&a.std<10)return 'ほぼ真っ暗';
+  if(a.mean>248&&a.std<8)return 'ほぼ真っ白';
+  return null;
+}
+const sigDist=(p,q)=>{let s=0;for(let i=0;i<192;i++)s+=Math.abs(p[i]-q[i]);return s/192};
+async function smartPlan(){
+  const all=vis();
+  const msg=$('smartmsg');
+  let done=0;
+  for(const it of all){
+    it._skip=null;it._mul=1;
+    if(it.type==='image'){await analyzeImg(it);if(++done%10===0){msg.textContent=`写真の中身を確認中… ${done}/${all.length}`;await wait(0)}}
+  }
+  let junk=0,dup=0,thin=0;
+  const keep=[];
+  for(const it of all){
+    if(it.type==='image'){const w=junkReason(it,it._a);if(w){it._skip=w;junk++;continue}}
+    keep.push(it);
+  }
+  // 似た写真の連続を見つける
+  let i=0;
+  while(i<keep.length){
+    if(keep[i].type!=='image'||!keep[i]._a.ok){i++;continue}
+    let j=i;
+    while(j+1<keep.length&&keep[j+1].type==='image'&&keep[j+1]._a.ok){
+      const d=sigDist(keep[j]._a.sig,keep[j+1]._a.sig),gap=Math.abs(keep[j+1].time-keep[j].time)/1000;
+      if(d<9||(d<20&&gap<180))j++;else break;
+    }
+    const n=j-i+1;
+    if(n>=2){
+      let idx=[];
+      if(n===2)idx=[i,j];
+      else if(n<=3)idx=[i,j];
+      else if(n<=5)idx=[i,Math.floor((i+j)/2),j];
+      else idx=[i,Math.floor((i+j)/2),j];
+      const mul=n===2?0.7:n<=3?0.7:n<=5?0.6:0.5;
+      for(let k=i;k<=j;k++){
+        if(idx.includes(k)){keep[k]._mul=mul;thin++}
+        else{keep[k]._skip='似た写真';dup++}
+      }
+    }
+    i=j+1;
+  }
+  // 長すぎる時は、いちばん似ている写真から外す
+  const cur=()=>all.filter(x=>!x._skip);
+  const est=()=>cur().reduce((s,x)=>s+baseDur(x),0);
+  let cut=0;
+  while(est()>75){
+    const L=cur(),imgs=L.map((x,k)=>({x,k})).filter(o=>o.x.type==='image'&&o.x._a.ok);
+    if(imgs.length<=6)break;
+    let best=null,bd=1e9;
+    for(const o of imgs){
+      const p=L[o.k-1],q=L[o.k+1];let d=1e9;
+      if(p&&p.type==='image'&&p._a.ok)d=Math.min(d,sigDist(o.x._a.sig,p._a.sig));
+      if(q&&q.type==='image'&&q._a.ok)d=Math.min(d,sigDist(o.x._a.sig,q._a.sig));
+      if(d<bd){bd=d;best=o.x}
+    }
+    if(!best)break;best._skip='長さ調整';cut++;
+  }
+  const parts=[];
+  if(junk)parts.push(`スクリーンショットなど ${junk}枚を除外`);
+  if(dup)parts.push(`似た写真 ${dup}枚を省略`);
+  if(thin)parts.push(`似た写真 ${thin}枚は短めに`);
+  if(cut)parts.push(`長すぎるので ${cut}枚を間引き`);
+  msg.textContent=parts.length?('🧹 '+parts.join(' / ')):'🧹 除外する写真はありませんでした';
+  render();
+  return cur();
+}
+const useV=()=>vis().filter(i=>!$('smart').checked||!i._skip);
+
 // ---- 長さ(ビート同期) ----
-function baseDur(it){return it.type==='video'?+$('vd').value:+$('pd').value}
+function baseDur(it){return (it.type==='video'?+$('vd').value:+$('pd').value)*(($('smart')&&$('smart').checked&&it._mul)||1)}
 function getDurs(V){
   const bp=($('beat').checked&&beat)?beat.period:0;
   return V.map(it=>{
@@ -285,7 +395,7 @@ function getDurs(V){
   });
 }
 function summary(){
-  const V=vis();
+  const V=useV();
   if(!V.length){$('sum').textContent='';return}
   const t=getDurs(V).reduce((a,b)=>a+b,0);
   $('sum').innerHTML=`${V.length}件 / 動画の長さ：約${t.toFixed(0)}秒`+(t>60?' <span class="warn">(60秒を超えています。TikTokでは短めが見られやすいです)</span>':'');
@@ -459,15 +569,20 @@ async function compose(reroll){
   const bt=$('compose');bt.disabled=true;$('automsg').textContent='写真の雰囲気を調べています…';
   try{
     if(reroll)autoSeed++;
-    const V=vis();const pm=await photoMood(V);const M=MOODS[pm.mood];
+    if($('smart').checked)await smartPlan();
+    const V=useV();const pm=await photoMood(V);
+    const Tn=V.reduce((s,x)=>s+baseDur(x),0);
+    const bump=Tn>40?Math.min(0.22,(Tn-40)/140):0;
+    const M0=MOODS[pm.mood];
+    const M={...M0,bpm:Math.round(M0.bpm*(1+bump)),drums:Math.min(2,M0.drums+(Tn>50?1:0)),dens:Math.min(2,M0.dens+(Tn>60?1:0))};
     $('automsg').textContent=`「${M.n}」の写真が多いので、${M.label}曲を作っています…`;
     await wait(30);
     const buf=await renderMusic(M,autoSeed);
     const period=60/M.bpm;
-    beat={period,offset:0,bpm:M.bpm,buffer:buf,auto:true};
+    beat={period,offset:0,bpm:M.bpm,buffer:buf,auto:true,sel:V.map(x=>x.key).join('|')};
     if($('autoaud').dataset.u)URL.revokeObjectURL($('autoaud').dataset.u);
     const u=wavUrl(buf);$('autoaud').dataset.u=u;$('autoaud').src=u;
-    $('automsg').textContent=`「${M.n}」の写真が多いので、${M.label}曲(テンポ ${M.bpm})を作りました。気に入らなければ「別の曲にする」を押してください。`;
+    $('automsg').textContent=`「${M.n}」の写真が多いので、${M.label}曲(テンポ ${M.bpm}${bump>0?'・長めの動画なので速めに':''})を作りました。気に入らなければ「別の曲にする」を押してください。`;
     $('bpm').textContent=`テンポ：${M.bpm} BPM(自動作曲)`;
     $('bgm').value='';summary();
   }catch(e){$('automsg').textContent='作曲できませんでした('+e.message+')'}
@@ -680,7 +795,8 @@ function mrRecorder(mime,hq,dest){
 
 let wake=null;
 $('go').onclick=async()=>{
-  const V=vis();if(!V.length)return;
+  if($('smart').checked)await smartPlan();
+  const V=useV();if(!V.length)return;
   const hq=$('hq').checked,W=hq?1080:720,H=hq?1920:1280;
   cv.width=W;cv.height=H;
   $('go').disabled=true;$('result').classList.add('hide');$('prog').classList.remove('hide');
@@ -693,7 +809,7 @@ $('go').onclick=async()=>{
   await ac.resume().catch(()=>{});
   const dest=ac.createMediaStreamDestination();
   const master=ac.createGain();master.connect(dest);
-  if($('autobgm').checked&&!(beat&&beat.auto))await compose(false);
+  if($('autobgm').checked&&!(beat&&beat.auto&&beat.sel===useV().map(x=>x.key).join('|')))await compose(false);
   const keep=$('keep').checked,hasBgm=!!$('bgm').files[0]||!!(beat&&beat.auto&&$('autobgm').checked);
   const vgain=ac.createGain();vgain.gain.value=hasBgm?0.5:1;vgain.connect(master);
 
