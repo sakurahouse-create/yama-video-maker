@@ -17,6 +17,7 @@ button,.btn{font:inherit;border:0;border-radius:10px;padding:12px 16px;backgroun
 button.main{background:var(--acc);color:#0b2013;width:100%;font-size:17px;padding:15px}
 button:disabled{opacity:.45}
 input[type=text]{width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid #3a5a49;background:#0f1d17;color:var(--ink);margin-bottom:8px}
+select{font:inherit;padding:8px;border-radius:8px;border:1px solid #3a5a49;background:#0f1d17;color:var(--ink)}
 label{display:block;font-size:14px;margin:8px 0 2px}
 input[type=range]{width:100%;accent-color:var(--acc)}
 .row{display:flex;gap:8px;align-items:center;justify-content:space-between}
@@ -82,6 +83,7 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
   <input id="bgm" type="file" accept="audio/*">
   <div class="chk" style="margin-top:12px"><input id="autobgm" type="checkbox"><label for="autobgm" style="margin:0">🎵 写真に合った音楽を自動で作る(BGMファイルより優先)</label></div>
   <div id="autobox" class="hide">
+    <div style="display:flex;gap:8px;margin-top:8px"><div style="flex:1"><label for="style" style="margin:0 0 2px">曲調</label><select id="style" style="width:100%"><option value="auto">おまかせ</option><option value="calm">穏やか</option><option value="epic">壮大</option><option value="happy">元気</option><option value="tender">しっとり</option><option value="folk">ほのぼの</option><option value="mystic">神秘的</option></select></div><div style="flex:1"><label for="inst" style="margin:0 0 2px">楽器</label><select id="inst" style="width:100%"><option value="auto">おまかせ</option><option value="guitar">ギター</option><option value="piano">ピアノ</option><option value="violin">バイオリン</option><option value="orch">オーケストラ</option><option value="flute">フルート</option><option value="musicbox">オルゴール</option></select></div></div>
     <audio id="autoaud" controls style="width:100%;margin-top:8px"></audio>
     <button id="compose" style="width:100%;margin-top:6px">ぅの曲にする</button>
     <div class="note" id="automsg"></div>
@@ -509,83 +511,204 @@ async function photoMood(V){
   for(const [k,v] of Object.entries(cnt)){if(map[k]&&v>bc&&v>=Math.max(1,n*0.25)){bc=v;best=map[k]}}
   return {mood:best,n,cnt};
 }
-async function renderMusic(M,seed){
-  const SR=44100,beats=64,spb=60/M.bpm,len=Math.round(beats*spb*SR),tail=Math.round(2.5*SR);
+// ---- 曲のスタイル(曲調)と楽器 ----
+const MAJP=[[[0,'maj'],[7,'maj'],[9,'min'],[5,'maj']],[[0,'maj'],[9,'min'],[5,'maj'],[7,'maj']],[[0,'maj'],[5,'maj'],[0,'maj'],[7,'maj']],[[5,'maj'],[7,'maj'],[4,'min'],[9,'min']],[[0,'maj7'],[4,'m7'],[9,'m7'],[7,'maj']],[[0,'maj'],[4,'min'],[5,'maj'],[7,'maj']],[[0,'maj7'],[9,'m7'],[5,'maj7'],[7,'sus']],[[0,'maj'],[7,'maj'],[5,'maj'],[7,'maj']]];
+const MINP=[[[0,'min'],[8,'maj'],[3,'maj'],[10,'maj']],[[0,'min'],[5,'min'],[10,'maj'],[3,'maj']],[[0,'min'],[8,'maj'],[10,'maj'],[7,'maj']],[[0,'min'],[3,'maj'],[10,'maj'],[5,'min']],[[0,'min'],[10,'maj'],[8,'maj'],[7,'maj']],[[0,'m7'],[5,'m7'],[8,'maj7'],[10,'maj']]];
+const STYLES={
+  calm:{n:'穏やか',bpm:[72,88],modes:['maj'],arp:['finger','harp'],lead:['piano','flute','guitar'],pad:'strings',drums:0,dens:0,bass:'sine'},
+  epic:{n:'壮大',bpm:[84,102],modes:['min','maj'],arp:['harp'],lead:['violin','flute','brass'],pad:'strings',drums:'epic',dens:1,bass:'cello',timp:true,brass:true},
+  happy:{n:'元気',bpm:[112,128],modes:['maj'],arp:['strum','finger'],lead:['piano','guitar','bell'],pad:'soft',drums:'pop',dens:2,bass:'pluck'},
+  tender:{n:'しっとり',bpm:[60,76],modes:['min'],arp:['finger','harp'],lead:['violin','piano','flute'],pad:'strings',drums:0,dens:0,bass:'cello'},
+  folk:{n:'ほのぼの',bpm:[92,106],modes:['maj'],arp:['strum','finger'],lead:['flute','guitar','piano'],pad:'soft',drums:'soft',dens:1,bass:'pluck'},
+  mystic:{n:'神秘的',bpm:[66,82],modes:['maj'],arp:['harp','musicbox'],lead:['musicbox','bell','flute'],pad:'strings',drums:0,dens:0,bass:'sine'}
+};
+const MOOD_STYLES={snow:['mystic','tender','calm'],sky:['happy','folk','epic'],autumn:['tender','folk','epic'],forest:['folk','calm','epic'],haze:['mystic','calm','tender'],normal:['calm','folk','happy','epic']};
+const INSTN={guitar:'ギター',piano:'ピアノ',violin:'バイオリン',flute:'フルート',bell:'ベル',brass:'ブラス',musicbox:'オルゴール',harp:'ハープ',strings:'ストリングス',orch:'オーケストラ'};
+function makeSpec(mood,seed,instSel,styleSel,bump,Tn){
+  const R=rng(seed*131+7),pick=a=>a[Math.floor(R()*a.length)];
+  let st=styleSel&&styleSel!=='auto'?styleSel:pick(MOOD_STYLES[mood]||MOOD_STYLES.normal);
+  const S=STYLES[st];
+  const mode=pick(S.modes),pool=mode==='min'?MINP:MAJP;
+  const pa=Math.floor(R()*pool.length);let pb=Math.floor(R()*pool.length);if(pb===pa)pb=(pb+1)%pool.length;
+  let lead=pick(S.lead),arp=pick(S.arp),pad=S.pad,bass=S.bass,timp=!!S.timp,brass=!!S.brass,drums=S.drums;
+  if(instSel&&instSel!=='auto'){
+    if(instSel==='orch'){lead='violin';arp='harp';pad='strings';bass='cello';timp=true;brass=true;if(!drums)drums='epic'}
+    else if(instSel==='guitar'){lead='guitar';arp=pick(['finger','strum']);if(pad==='strings')pad='soft'}
+    else if(instSel==='piano'){lead='piano';arp='finger2'}
+    else if(instSel==='violin'){lead='violin';pad='strings';if(arp==='strum')arp='harp'}
+    else if(instSel==='musicbox'){lead='musicbox';arp='musicbox'}
+    else if(instSel==='flute'){lead='flute';arp=arp==='harp'?'harp':'finger'}
+  }
+  let bpm=S.bpm[0]+Math.floor(R()*(S.bpm[1]-S.bpm[0]+1));
+  bpm=Math.round(bpm*(1+bump));
+  let dens=Math.min(2,S.dens+(Tn>60?1:0));
+  if(Tn>50&&!drums)drums='soft';
+  const root=pick([0,2,3,5,7,9,10]);
+  const names=[INSTN[lead]];if(arp==='harp')names.push('ハープ');else if(arp==='strum'||arp==='finger')names.push('ギター');else if(arp==='finger2')names.push('ピアノ');else if(arp==='musicbox')names.push('オルゴール');
+  if(pad==='strings')names.push('ストリングス');if(brass)names.push('ブラス');if(timp)names.push('ティンパニ');
+  return {style:st,styleName:S.n,mode,root,progA:pool[pa],progB:pool[pb],bpm,lead,arp,pad,bass,timp,brass,drums,dens,inst:[...new Set(names)].join('・')};
+}
+async function renderMusic(P,seed){
+  const SR=44100,beats=64,spb=60/P.bpm,len=Math.round(beats*spb*SR),tail=Math.round(2.5*SR);
   const oc=new OfflineAudioContext(2,len+tail,SR);
-  const R=rng(seed*7919+M.bpm);
+  const R=rng(seed*7919+P.bpm);
   const master=oc.createGain();master.gain.value=0.85;
   const comp=oc.createDynamicsCompressor();comp.threshold.value=-14;comp.ratio.value=3;
   master.connect(comp);comp.connect(oc.destination);
-  // 簡易リバーブ
-  const irLen=Math.round(1.8*SR),ir=oc.createBuffer(2,irLen,SR);
+  const irLen=Math.round(2.0*SR),ir=oc.createBuffer(2,irLen,SR);
   for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<irLen;i++)d[i]=(R()*2-1)*Math.pow(1-i/irLen,2.6)}
-  const conv=oc.createConvolver();conv.buffer=ir;const wet=oc.createGain();wet.gain.value=0.3;conv.connect(wet);wet.connect(master);
-  const dry=oc.createGain();dry.gain.value=1;dry.connect(master);dry.connect(conv);
-  const out=(node,send)=>{node.connect(dry)};
-  const env=(g,t,a,d,peak,end)=>{g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.exponentialRampToValueAtTime(0.0001,t+Math.max(a+0.02,d));};
-  function tone(type,f,t,dur,peak,{a=0.005,lp=0,detune=0}={}){
-    const o=oc.createOscillator();o.type=type;o.frequency.value=f;o.detune.value=detune;
-    const g=oc.createGain();env(g,t,a,dur,peak);
-    let n=o;if(lp){const b=oc.createBiquadFilter();b.type='lowpass';b.frequency.value=lp;o.connect(b);n=b}
-    n.connect(g);g.connect(dry);o.start(t);o.stop(t+dur+0.05);
+  const conv=oc.createConvolver();conv.buffer=ir;const wet=oc.createGain();wet.gain.value=P.style==='epic'||P.style==='mystic'?0.42:0.28;conv.connect(wet);wet.connect(master);
+  const dry=oc.createGain();dry.connect(master);dry.connect(conv);
+  const dryOnly=oc.createGain();dryOnly.connect(master);
+  const env=(g,t,a,d,peak)=>{g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.exponentialRampToValueAtTime(0.0001,t+Math.max(a+0.02,d))};
+  const sus=(g,t,a,dur,rel,peak)=>{g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.setValueAtTime(peak,t+Math.max(a,dur-rel));g.gain.linearRampToValueAtTime(0.0001,t+dur+0.05)};
+  const lpf=(f,q)=>{const b=oc.createBiquadFilter();b.type='lowpass';b.frequency.value=f;if(q)b.Q.value=q;return b};
+  // ---- Karplus-Strong(ギター・ハープ) ----
+  const ksCache=new Map();
+  function ks(f,dur,decay,smooth){
+    const key=f.toFixed(1)+'|'+dur+'|'+decay+'|'+smooth;if(ksCache.has(key))return ksCache.get(key);
+    const N=Math.max(2,Math.round(SR/f)),n=Math.round(dur*SR),d=new Float32Array(N);
+    for(let i=0;i<N;i++)d[i]=R()*2-1;
+    for(let k=0;k<smooth;k++){let pv=d[N-1];for(let i=0;i<N;i++){const c=d[i];d[i]=0.5*(c+pv);pv=c}}
+    let mx=0;for(let i=0;i<N;i++)mx=Math.max(mx,Math.abs(d[i]));for(let i=0;i<N;i++)d[i]/=(mx||1);
+    const out=new Float32Array(n);let p=0;
+    for(let i=0;i<n;i++){const a=d[p],b=d[(p+1)%N];out[i]=a;d[p]=decay*0.5*(a+b);p=(p+1)%N}
+    const fo=Math.round(0.06*SR);for(let i=0;i<fo&&i<n;i++)out[n-1-i]*=i/fo;
+    const ab=oc.createBuffer(1,n,SR);ab.copyToChannel(out,0);ksCache.set(key,ab);return ab;
   }
-  function pad(f,t,dur,peak){
-    for(const dt of [-7,7]){
-      const o=oc.createOscillator();o.type='sawtooth';o.frequency.value=f;o.detune.value=dt;
-      const b=oc.createBiquadFilter();b.type='lowpass';b.frequency.value=1100;
-      const g=oc.createGain();g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(peak,t+0.45);g.gain.setValueAtTime(peak,t+dur-0.2);g.gain.linearRampToValueAtTime(0.0001,t+dur+0.5);
-      o.connect(b);b.connect(g);g.connect(dry);o.start(t);o.stop(t+dur+0.6);
-    }
+  function playBuf(ab,t,peak,dst){const s=oc.createBufferSource();s.buffer=ab;const g=oc.createGain();g.gain.value=peak;s.connect(g);g.connect(dst||dry);s.start(t)}
+  const guitar=(f,t,peak,dur=2.2)=>playBuf(ks(f,dur,0.9965,2),t,peak);
+  const harp=(f,t,peak)=>playBuf(ks(f,2.8,0.9985,0),t,peak);
+  const bassPluck=(f,t,peak)=>playBuf(ks(f,1.6,0.994,3),t,peak);
+  // ---- そのほかの楽器 ----
+  function piano(f,t,peak,dur=2.0){
+    [[1,1,1],[2,0.3,0.5],[3,0.1,0.3]].forEach(([m,a,dd])=>{
+      const o=oc.createOscillator();o.type='sine';o.frequency.value=f*m;const g=oc.createGain();env(g,t,0.004,dur*dd,peak*a);
+      o.connect(g);g.connect(dry);o.start(t);o.stop(t+dur*dd+0.1)});
+  }
+  function bell(f,t,peak){[[1,1,2.4],[2.01,0.35,1.1],[3.97,0.12,0.5]].forEach(([m,a,dd])=>{const o=oc.createOscillator();o.type='sine';o.frequency.value=f*m;const g=oc.createGain();env(g,t,0.004,dd,peak*a);o.connect(g);g.connect(dry);o.start(t);o.stop(t+dd+0.1)})}
+  function musicbox(f,t,peak){[[1,1,1.8],[3.0,0.3,0.5],[5.1,0.12,0.25]].forEach(([m,a,dd])=>{const o=oc.createOscillator();o.type='sine';o.frequency.value=f*m;const g=oc.createGain();env(g,t,0.002,dd,peak*a);o.connect(g);g.connect(dry);o.start(t);o.stop(t+dd+0.1)})}
+  function flute(f,t,dur,peak){
+    const o=oc.createOscillator();o.type='sine';o.frequency.value=f;const lf=oc.createOscillator();lf.frequency.value=5;const lg=oc.createGain();lg.gain.value=f*0.004;lf.connect(lg);lg.connect(o.frequency);
+    const o2=oc.createOscillator();o2.type='triangle';o2.frequency.value=f*2;const g2=oc.createGain();g2.gain.value=0.15;o2.connect(g2);
+    const g=oc.createGain();sus(g,t,0.07,dur,0.12,peak);o.connect(g);g2.connect(g);g.connect(dry);
+    [o,lf,o2].forEach(x=>{x.start(t);x.stop(t+dur+0.1)});
+  }
+  function violin(f,t,dur,peak){
+    const g=oc.createGain();sus(g,t,0.1,dur,0.18,peak);const q=lpf(2600);q.connect(g);g.connect(dry);
+    const lf=oc.createOscillator();lf.frequency.value=5.4;const lg=oc.createGain();lg.gain.value=14;lf.connect(lg);
+    for(const dt of [-6,6]){const o=oc.createOscillator();o.type='sawtooth';o.frequency.value=f;o.detune.value=dt;lg.connect(o.detune);o.connect(q);o.start(t);o.stop(t+dur+0.1)}
+    lf.start(t);lf.stop(t+dur+0.1);
+  }
+  function brassN(f,t,dur,peak){
+    const o=oc.createOscillator();o.type='sawtooth';o.frequency.value=f;const q=lpf(500,1);q.frequency.setValueAtTime(500,t);q.frequency.linearRampToValueAtTime(2200,t+0.3);
+    const g=oc.createGain();sus(g,t,0.14,dur,0.2,peak);o.connect(q);q.connect(g);g.connect(dry);o.start(t);o.stop(t+dur+0.1);
+  }
+  function cello(f,t,dur,peak){
+    const q=lpf(900);const g=oc.createGain();sus(g,t,0.12,dur,0.25,peak);q.connect(g);g.connect(dry);
+    for(const dt of [-5,5]){const o=oc.createOscillator();o.type='sawtooth';o.frequency.value=f;o.detune.value=dt;o.connect(q);o.start(t);o.stop(t+dur+0.1)}
+  }
+  function strings(f,t,dur,peak){
+    for(const dt of [-9,0,9]){const o=oc.createOscillator();o.type='sawtooth';o.frequency.value=f;o.detune.value=dt;const q=lpf(1300);const g=oc.createGain();sus(g,t,0.55,dur+0.4,0.5,peak/1.6);o.connect(q);q.connect(g);g.connect(dry);o.start(t);o.stop(t+dur+0.6)}
+  }
+  function softpad(f,t,dur,peak){
+    for(const dt of [-5,5]){const o=oc.createOscillator();o.type='triangle';o.frequency.value=f;o.detune.value=dt;const g=oc.createGain();sus(g,t,0.3,dur+0.3,0.4,peak*1.2);o.connect(g);g.connect(dry);o.start(t);o.stop(t+dur+0.5)}
+  }
+  function timp(t,peak){
+    const o=oc.createOscillator();o.type='sine';o.frequency.setValueAtTime(120,t);o.frequency.exponentialRampToValueAtTime(58,t+0.5);
+    const g=oc.createGain();env(g,t,0.004,1.4,peak);o.connect(g);g.connect(dry);o.start(t);o.stop(t+1.5);
   }
   const noiseBuf=oc.createBuffer(1,SR,SR);{const d=noiseBuf.getChannelData(0);for(let i=0;i<SR;i++)d[i]=R()*2-1}
   function noise(t,dur,type,freq,peak){
     const s=oc.createBufferSource();s.buffer=noiseBuf;const f=oc.createBiquadFilter();f.type=type;f.frequency.value=freq;
-    const g=oc.createGain();env(g,t,0.002,dur,peak);s.connect(f);f.connect(g);g.connect(dry);s.start(t,R()*0.5);s.stop(t+dur+0.05);
+    const g=oc.createGain();env(g,t,0.002,dur,peak);s.connect(f);f.connect(g);g.connect(dryOnly);s.start(t,R()*0.5);s.stop(t+dur+0.05);
   }
-  function kick(t,peak){
-    const o=oc.createOscillator();o.type='sine';o.frequency.setValueAtTime(130,t);o.frequency.exponentialRampToValueAtTime(42,t+0.16);
-    const g=oc.createGain();env(g,t,0.002,0.28,peak);o.connect(g);g.connect(master);o.start(t);o.stop(t+0.32);
-  }
-  const bars=beats/4,chordAt=b=>M.prog[b%4];
-  const chordNotes=(b,oct)=>{const [r,ty]=chordAt(b);return CH[ty].map(i=>48+M.root+r+i+oct)};
-  let prev=76+M.root%12-(M.root>6?12:0);
-  const scale=[];for(let o=60;o<=96;o+=12)for(const p of M.pent){const m=o+((M.root+p)%12);scale.push(m)}
-  scale.sort((a,b)=>a-b);
-  const lo=72,hi=88,pool=scale.filter(m=>m>=lo&&m<=hi);
-  const patsByDens=[[[0,4],[0,6],[2,6],[0]],[[0,3,4,6],[0,2,4],[0,3,6],[2,4,7],[0,4,6]],[[0,2,3,4,6],[0,1,3,4,6,7],[0,2,4,5,7],[0,3,4,6,7]]];
+  function kick(t,peak){const o=oc.createOscillator();o.type='sine';o.frequency.setValueAtTime(130,t);o.frequency.exponentialRampToValueAtTime(42,t+0.16);const g=oc.createGain();env(g,t,0.002,0.28,peak);o.connect(g);g.connect(master);o.start(t);o.stop(t+0.32)}
+  const play={
+    piano:(f,t,d,p)=>piano(f,t,p*1.6,Math.min(2.4,d+1)),guitar:(f,t,d,p)=>guitar(f,t,p*5),bell:(f,t,d,p)=>bell(f,t,p),musicbox:(f,t,d,p)=>musicbox(f,t,p*0.9),
+    flute:(f,t,d,p)=>flute(f,t,d,p),violin:(f,t,d,p)=>violin(f,t,d,p*0.9),brass:(f,t,d,p)=>brassN(f,t,d,p*0.8)
+  };
+  // ---- 譜面 ----
+  const bars=beats/4,CHN=(b,oct)=>{const pr=b>=8?P.progB:P.progA;const [r,ty]=pr[b%4];return CH[ty].map(i=>48+P.root+r+i+oct)};
+  const scaleSet=P.mode==='min'?[0,2,3,5,7,8,10]:[0,2,4,5,7,9,11];
+  const pent=P.mode==='min'?[0,3,5,7,10]:[0,2,4,7,9];
+  const useSet=P.dens===0?pent:(P.style==='epic'?scaleSet:pent);
+  const pool=[];for(let m=66;m<=90;m++){if(useSet.includes(((m-P.root)%12+12)%12))pool.push(m)}
+  const RHY=[
+    [[[0,4],[4,4]],[[0,6],[6,2]],[[2,6]],[[0,8]],[[0,3],[4,4]]],
+    [[[0,2],[2,2],[4,4]],[[0,3],[3,1],[4,2],[6,2]],[[0,2],[3,1],[4,4]],[[0,4],[4,2],[6,2]],[[1,2],[3,2],[5,3]],[[0,2],[2,2],[4,2],[6,2]]],
+    [[[0,1],[1,1],[2,2],[4,1],[5,1],[6,2]],[[0,2],[2,1],[3,1],[4,2],[6,1],[7,1]],[[0,1],[1,1],[2,1],[3,1],[4,2],[6,2]],[[0,2],[2,2],[4,1],[5,1],[6,2]]]
+  ];
+  const pickR=a=>a[Math.floor(R()*a.length)];
+  const nearest=(m,set)=>set.reduce((a,b)=>Math.abs(b-m)<Math.abs(a-m)?b:a);
+  let prev=pool[Math.floor(pool.length*0.45)];
+  const motifs={};
+  const sustained=['flute','violin','brass'].includes(P.lead);
+  const leadVol={piano:0.1,guitar:0.1,bell:0.1,musicbox:0.1,flute:0.11,violin:0.11,brass:0.09}[P.lead];
+  const arpVol=0.05;
   for(let b=0;b<bars;b++){
-    const t0=b*4*spb,sec=b>=8?1:0,cn=chordNotes(b,0);
+    const t0=b*4*spb,sec=b>=8?1:0,cn=CHN(b,0);
+    const last=b===bars-1;
     // パッド
-    for(const m of cn)pad(mtof(m),t0,4*spb,0.05);
+    if(P.pad==='strings'){for(const m of cn)strings(mtof(m),t0,4*spb,0.05)}
+    else if(P.pad==='soft'){for(const m of cn)softpad(mtof(m),t0,4*spb,0.04)}
     // ベース
-    const root=cn[0]-12;
-    tone('sine',mtof(root),t0,spb*1.8,0.32,{a:0.01});
-    if(M.dens>0||sec)tone('sine',mtof(root),t0+2*spb,spb*1.6,0.26,{a:0.01});
-    // アルペジオ
-    const arp=chordNotes(b,12);
-    const slots=M.arp==='eighth'?[0,1,2,3,4,5,6,7]:M.arp==='quarter'?[0,2,4,6]:[0,4];
-    slots.forEach((s,i)=>{if(M.arp==='sparse'&&b%2&&i)return;tone('triangle',mtof(arp[i%arp.length]),t0+s*spb/2,spb*(M.arp==='eighth'?0.9:1.6),M.arp==='eighth'?0.045:0.06,{lp:2800})});
-    // メロディ
-    const pats=patsByDens[Math.min(2,M.dens+(sec?1:0))];
-    const pat=pats[Math.floor(R()*pats.length)];
-    pat.forEach((s,i)=>{
-      let cand=pool.slice().sort((x,y)=>Math.abs(x-prev)-Math.abs(y-prev));
-      if(i===0){const ct=cn.map(m=>{let x=m;while(x<lo)x+=12;while(x>hi)x-=12;return x});cand=ct.sort((x,y)=>Math.abs(x-prev)-Math.abs(y-prev))}
-      const pick=cand[Math.min(cand.length-1,Math.floor(R()*R()*3))];prev=pick;
-      const t=t0+s*spb/2,f=mtof(pick);
-      if(M.lead==='bell'){tone('sine',f,t,2.2,0.12,{a:0.004});tone('sine',f*2.01,t,0.9,0.04,{a:0.004})}
-      else if(M.lead==='flute'){const o=oc.createOscillator();o.type='sine';o.frequency.value=f;const lf=oc.createOscillator();lf.frequency.value=5;const lg=oc.createGain();lg.gain.value=f*0.004;lf.connect(lg);lg.connect(o.frequency);const g=oc.createGain();g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(0.11,t+0.07);g.gain.exponentialRampToValueAtTime(0.0001,t+spb*1.6);o.connect(g);g.connect(dry);o.start(t);lf.start(t);o.stop(t+spb*1.7);lf.stop(t+spb*1.7)}
-      else{tone('triangle',f,t,0.9,0.14,{a:0.004,lp:3500});tone('sine',f*2,t,0.4,0.03,{a:0.004})}
-    });
+    const rootN=cn[0]-12;
+    if(P.bass==='sine'){tone(rootN,t0,spb*1.8,0.3,'sine');if(P.dens>0||sec)tone(rootN,t0+2*spb,spb*1.6,0.24,'sine')}
+    else if(P.bass==='cello'){cello(mtof(rootN),t0,4*spb,0.1)}
+    else{bassPluck(mtof(rootN),t0,0.5);bassPluck(mtof(rootN+(P.dens>=2?7:0)),t0+2*spb,0.4);if(P.dens>=1&&sec)bassPluck(mtof(rootN),t0+3.5*spb,0.3)}
+    // 伴奏
+    const hi=CHN(b,12),a3=cn.slice(0,3);
+    if(P.arp==='finger'){
+      const seq=[0,2,1,2,0,2,1,2];seq.forEach((k,i)=>guitar(mtof(a3[k]+(i%4===0?0:12)),t0+i*spb/2,0.11*(i%2?0.8:1),1.6));
+    }else if(P.arp==='finger2'){
+      const seq=[0,1,2,1,0,1,2,1];seq.forEach((k,i)=>piano(mtof(hi[k]),t0+i*spb/2,0.05,1.2));
+    }else if(P.arp==='strum'){
+      [0,3,4,6].forEach((s,j)=>cn.forEach((m,k)=>guitar(mtof(m+(k===0?0:12)),t0+s*spb/2+k*0.016,(j===0?0.1:0.075),1.2)));
+    }else if(P.arp==='harp'){
+      const L=[a3[0]+12,a3[1]+12,a3[2]+12,a3[0]+24,a3[1]+24,a3[2]+24],seq=[0,1,2,3,4,5,4,3];
+      seq.forEach((k,i)=>{if(P.dens===0&&i%2&&b%2)return;harp(mtof(L[k]),t0+i*spb/2,0.07)});
+    }else if(P.arp==='musicbox'){
+      const L=[hi[0],hi[1],hi[2],hi[0]+12],seq=[0,1,2,3,2,1,2,1];
+      seq.forEach((k,i)=>musicbox(mtof(L[k]),t0+i*spb/2,0.05));
+    }
+    // メロディ(最初の2小節は伴奏のみ)
+    if(b>=2){
+      const lvl=Math.min(2,P.dens+(sec?1:0));
+      let notes,copied=false;
+      if(b%4===2&&motifs[sec?4:0]){notes=motifs[sec?4:0].map(n=>({...n}));copied=true}
+      else notes=pickR(RHY[lvl]).map(([s,l])=>({s,l}));
+      motifs[b%4+(sec?4:0)]=notes;
+      const ctAll=cn.flatMap(m=>[m,m+12,m+24]).filter(m=>m>=pool[0]&&m<=pool[pool.length-1]);
+      notes.forEach((n,i)=>{
+        if(copied){if(i===0)n.p=nearest(n.p,ctAll)}
+        else{
+          let cand=pool.slice().sort((x,y)=>Math.abs(x-prev)-Math.abs(y-prev));
+          if(n.s===0||n.s===4)cand=ctAll.slice().sort((x,y)=>Math.abs(x-prev)-Math.abs(y-prev));
+          n.p=cand[Math.min(cand.length-1,Math.floor(R()*R()*3))];
+        }
+        if(b%4===3&&i===notes.length-1)n.p=nearest(n.p,ctAll.filter(m=>m>=72));
+        prev=n.p;
+        play[P.lead](mtof(n.p),t0+n.s*spb/2,n.l*spb/2*0.97,leadVol);
+      });
+    }
+    // ブラス・ティンパニ(壮大)
+    if(P.brass&&sec&&b%2===0){cn.slice(0,3).forEach(m=>brassN(mtof(m),t0,4*spb*0.9,0.045))}
+    if(P.timp&&(b%4===0||(sec&&b%2===0)))timp(t0,0.55);
     // ドラム
-    if(M.drums>=1){
-      kick(t0,0.5);kick(t0+2*spb,0.42);
-      if(M.drums>=2){kick(t0+spb,0.38);kick(t0+3*spb,0.38);noise(t0+spb,0.14,'bandpass',1900,0.12);noise(t0+3*spb,0.14,'bandpass',1900,0.12)}
-      for(let s=0;s<8;s++){if(M.drums>=2||s%2)noise(t0+s*spb/2,0.045,'highpass',7500,s%2?0.05:0.03)}
+    if(P.drums==='soft'){for(let s=0;s<8;s++)if(s%2)noise(t0+s*spb/2,0.04,'highpass',8000,0.04);kick(t0,0.32);kick(t0+2*spb,0.26)}
+    else if(P.drums==='pop'){
+      kick(t0,0.5);kick(t0+2*spb,0.45);if(b%2)kick(t0+3.5*spb,0.3);
+      noise(t0+spb,0.14,'bandpass',1900,0.12);noise(t0+3*spb,0.14,'bandpass',1900,0.12);
+      for(let s=0;s<8;s++)noise(t0+s*spb/2,0.045,'highpass',7500,s%2?0.05:0.03);
+    }else if(P.drums==='epic'){
+      if(sec){kick(t0,0.45);kick(t0+2*spb,0.4);noise(t0+2*spb,0.3,'bandpass',1500,0.14)}
+      else if(b%2===0)kick(t0,0.3);
+      if(sec&&b%4===3){for(let s=0;s<4;s++)noise(t0+(3+s*0.25)*spb,0.08,'bandpass',1800,0.07+s*0.02)}
     }
   }
+  function tone(m,t,dur,peak,type){const o=oc.createOscillator();o.type=type;o.frequency.value=mtof(m);const g=oc.createGain();env(g,t,0.01,dur,peak);o.connect(g);g.connect(dry);o.start(t);o.stop(t+dur+0.05)}
   const full=await oc.startRendering();
-  // しっぽを頭に重ねて、つなぎ目をなめらかに
   const buf=new AudioBuffer({length:len,numberOfChannels:2,sampleRate:SR});
   let peak=0;
   for(let c=0;c<2;c++){const s=full.getChannelData(c),d=buf.getChannelData(c);
@@ -612,17 +735,17 @@ async function compose(reroll){
     const V=useV();const pm=await photoMood(V);
     const Tn=V.reduce((s,x)=>s+baseDur(x),0);
     const bump=Tn>40?Math.min(0.22,(Tn-40)/140):0;
-    const M0=MOODS[pm.mood];
-    const M={...M0,bpm:Math.round(M0.bpm*(1+bump)),drums:Math.min(2,M0.drums+(Tn>50?1:0)),dens:Math.min(2,M0.dens+(Tn>60?1:0))};
-    $('automsg').textContent=`「${M.n}」の写真が多いので、${M.label}曲を作っています…`;
+    const P=makeSpec(pm.mood,autoSeed,$('inst').value,$('style').value,bump,Tn);
+    const mn=(MOODS[pm.mood]||MOODS.normal).n;
+    $('automsg').textContent=`「${mn}」の写真が多いので、${P.styleName}な曲(${P.inst})を作っています…`;
     await wait(30);
-    const buf=await renderMusic(M,autoSeed);
-    const period=60/M.bpm;
-    beat={period,offset:0,bpm:M.bpm,buffer:buf,auto:true,sel:V.map(x=>x.key).join('|')};
+    const buf=await renderMusic(P,autoSeed);
+    const period=60/P.bpm;
+    beat={period,offset:0,bpm:P.bpm,buffer:buf,auto:true,sel:V.map(x=>x.key).join('|')};
     if($('autoaud').dataset.u)URL.revokeObjectURL($('autoaud').dataset.u);
     const u=wavUrl(buf);$('autoaud').dataset.u=u;$('autoaud').src=u;
-    $('automsg').textContent=`「${M.n}」の写真が多いので、${M.label}曲(テンポ ${M.bpm}${bump>0?'・長めの動画なので速めに':''})を作りました。気に入らなければ「別の曲にする」を押してください。`;
-    $('bpm').textContent=`テンポ：${M.bpm} BPM(自動作曲)`;
+    $('automsg').textContent=`「${mn}」の写真が多いので、${P.styleName}な曲を作りました。楽器：${P.inst} / テンポ ${P.bpm}${bump>0?'(長めの動画なので速め)':''}。気に入らなければ「別の曲にする」を押してください。`;
+    $('bpm').textContent=`テンポ：${P.bpm} BPM(自動作曲)`;
     $('bgm').value='';summary();
   }catch(e){$('automsg').textContent='作曲できませんでした('+e.message+')'}
   composing=false;bt.disabled=false;
@@ -633,6 +756,7 @@ $('autobgm').onchange=async()=>{
   else{if(beat&&beat.auto){beat=null;$('bpm').textContent=''}summary()}
 };
 $('compose').onclick=()=>compose(true);
+$('inst').onchange=$('style').onchange=()=>{if($('autobgm').checked)compose(false)};
 
 const raf=()=>new Promise(r=>requestAnimationFrame(r));
 
