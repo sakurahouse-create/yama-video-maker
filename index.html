@@ -29,14 +29,19 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 #pooldates{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 #pooldates button{padding:6px 12px;font-size:13px;background:#2b4a3a;border-radius:999px}
 input[type=date]{font:inherit;padding:8px;border-radius:8px;border:1px solid #3a5a49;background:#0f1d17;color:var(--ink);width:100%}
-#list{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+#list{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:10px}
 .it{position:relative;border-radius:8px;overflow:hidden;background:#0f1d17;aspect-ratio:9/16}
-.it img,.it video{width:100%;height:100%;object-fit:contain;display:block}
+.it img,.it video{width:100%;height:100%;object-fit:fill;display:block}
+.it .fr{position:absolute;top:0;bottom:0;border:2px solid #ffd24d;pointer-events:none;box-sizing:border-box}
+.it .fr.e{border-style:dashed;border-color:#ff9f43}
+.it .arw{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#000a;color:#fff;border-radius:10px;font-size:12px;padding:1px 8px;pointer-events:none}
 .it .cut{position:absolute;background:rgba(0,0,0,.62);pointer-events:none;border:0 dashed #ffd24d}
 #lb{position:fixed;inset:0;background:#000e;z-index:50;display:flex;align-items:center;justify-content:center}
 #lb img{max-width:100%;max-height:100%}
 .it .tag{position:absolute;left:4px;top:4px;background:#000a;border-radius:6px;font-size:11px;padding:1px 6px}
 .it .ctl{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;background:#000b;padding:2px}
+.it .tag,.it .ctl{z-index:2}
+.it .ctl .pm{font-size:12px;padding:4px 6px}
 .it .ctl button{padding:4px 8px;font-size:14px;background:transparent}
 .cap{width:100%;font:inherit;font-size:12px;padding:6px;margin:4px 0 0;border-radius:6px;border:1px solid #3a5a49;background:#0f1d17;color:var(--ink)}
 .note{font-size:12px;color:var(--sub)}
@@ -70,7 +75,7 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
   <label id="pdwrap" class="hide">日付を指定して追加<input id="pickdate" type="date"></label>
   <div id="dates"></div>
   <div id="list"></div>
-  <div class="note" style="margin-top:6px">一覧は写真の全体を表示します。<b>暗い部分は動画では映らない範囲</b>です(端に写った人などの確認に使えます)。タップで拡大。</div>
+  <div class="note" style="margin-top:6px">一覧は写真を全体表示します。横長写真は、<b>黄色の枠(実線)から橙の枠(点線)へ</b>ゆっくり動く動画になります(いい所を自動で選びます)。暗い部分は映りません。写真の下の「↔ 自動」で、右へ/左へ/固定を切り替えられます。タップで拡大。</div>
   <div class="chk" style="margin-top:10px"><input id="smart" type="checkbox" checked><label for="smart" style="margin:0">🧹 写真を自動で整理(スクリーンショット除外・似た写真は短く/省略)</label></div>
   <div id="smartmsg" class="note"></div>
   <div id="sum" class="note" style="margin-top:8px"></div>
@@ -303,21 +308,33 @@ function render(){
     m.src=it.url;if(it.type==='video'){m.muted=true;m.preload='metadata';m.playsInline=true}
     d.appendChild(m);
     // 全体を表示し、動画で切れる範囲(中央の縦長)の外側を暗くする
-    const place=(nw,nh)=>{
+    const draw=async(nw,nh)=>{
       if(!nw||!nh)return;
-      d.querySelectorAll('.cut').forEach(x=>x.remove());
-      const H=16/9,s=Math.min(1/nw,H/nh),iw=nw*s,ih=nh*s,ar=nw/nh;
+      d.style.aspectRatio=`${nw}/${nh}`;
+      d.querySelectorAll('.cut,.fr,.arw').forEach(x=>x.remove());
+      if(nw/nh>1.05)cell.style.gridColumn='span 2';else cell.style.gridColumn='';
+      let pl;
+      if(it.type==='image'){await analyzeImg(it);pl=panPlan(it,nw,nh)}
+      else pl={ar:nw/nh,wf:Math.min(1,0.5625/(nw/nh)),c0:0.5,c1:0.5,tall:nw/nh<0.5625};
       const mk=(l,t,w,h)=>{const e=document.createElement('div');e.className='cut';e.style.cssText=`left:${l}%;top:${t}%;width:${w}%;height:${h}%`;d.appendChild(e)};
-      if(ar>0.5625+0.005){const f=0.5625/ar,bw=iw*(1-f)/2*100,t=(H-ih)/2/H*100,h=ih/H*100;mk((1-iw)/2*100,t,bw,h);mk((1-iw)/2*100+iw*100-bw,t,bw,h)}
-      else if(ar<0.5625-0.005){const g=ar/0.5625,bh=ih*(1-g)/2/H*100,l=(1-iw)/2*100,w=iw*100,t0=(H-ih)/2/H*100;mk(l,t0,w,bh);mk(l,t0+ih/H*100-bh,w,bh)}
+      const fr=(l,w,cls)=>{const e=document.createElement('div');e.className='fr '+cls;e.style.cssText=`left:${l}%;width:${w}%`;d.appendChild(e)};
+      if(pl.tall){const bh=(1-pl.ar/0.5625)/2*100;if(bh>0.5){mk(0,0,100,bh);mk(0,100-bh,100,bh)}return}
+      if(pl.wf>=0.995)return;
+      const lo=Math.min(pl.c0,pl.c1)-pl.wf/2,hi=Math.max(pl.c0,pl.c1)+pl.wf/2;
+      mk(0,0,lo*100,100);mk(hi*100,0,(1-hi)*100,100);
+      fr((pl.c0-pl.wf/2)*100,pl.wf*100,'s');
+      if(Math.abs(pl.c1-pl.c0)>0.01){fr((pl.c1-pl.wf/2)*100,pl.wf*100,'e');const a2=document.createElement('div');a2.className='arw';a2.textContent=pl.c1>pl.c0?'→ 動く':'← 動く';d.appendChild(a2)}
     };
+    const place=draw;
     if(it.type==='video')m.onloadedmetadata=()=>place(m.videoWidth,m.videoHeight);else m.onload=()=>place(m.naturalWidth,m.naturalHeight);
     if(it.type!=='video')m.onclick=()=>{const lb=document.createElement('div');lb.id='lb';const im=document.createElement('img');im.src=it.url;lb.appendChild(im);lb.onclick=()=>lb.remove();document.body.appendChild(lb)};
     if($('smart').checked&&it._skip)d.style.opacity='.35';
     const t=document.createElement('span');t.className='tag';t.textContent=($('smart').checked&&it._skip)?('除外：'+it._skip):it.type==='video'?'🎞 動画':(i+1);d.appendChild(t);
     const c=document.createElement('div');c.className='ctl';
-    for(const [lbl,fn] of [['▲',()=>mv(it,-1)],['▼',()=>mv(it,1)],['✕',()=>rm(it)]]){
-      const b=document.createElement('button');b.textContent=lbl;b.onclick=fn;c.appendChild(b)}
+    const mkb=(lbl,fn,cls)=>{const b=document.createElement('button');b.textContent=lbl;b.onclick=fn;if(cls)b.className=cls;c.appendChild(b);return b};
+    mkb('▲',()=>mv(it,-1));mkb('▼',()=>mv(it,1));
+    if(it.type==='image'){const pb=mkb(PANLBL[it._pan||'auto'],()=>{const ord=['auto','lr','rl','fix'];it._pan=ord[(ord.indexOf(it._pan||'auto')+1)%4];pb.textContent=PANLBL[it._pan];draw(m.naturalWidth,m.naturalHeight)},'pm')}
+    mkb('✕',()=>rm(it));
     d.appendChild(c);cell.appendChild(d);
     const cap=document.createElement('input');cap.className='cap';cap.placeholder='テロップ(任意)';cap.value=it.caption;
     cap.oninput=()=>it.caption=cap.value;cell.appendChild(cap);
@@ -352,6 +369,13 @@ async function analyzeImg(it){
       const L=0.3*r+0.59*g+0.11*bl;sum+=L;sum2+=L*L;
       if(xx<S-1){const j=i+4;pairs++;const df=Math.max(Math.abs(r-d[j]),Math.abs(g-d[j+1]),Math.abs(bl-d[j+2]));if(df<=1)flat++;else if(df>70)edge++}
     }
+    const col=new Float32Array(S);
+    for(let y=0;y<S-1;y++)for(let xx=0;xx<S-1;xx++){
+      const i=(y*S+xx)*4,j=i+4,k=i+S*4;
+      const l0=0.3*d[i]+0.59*d[i+1]+0.11*d[i+2],l1=0.3*d[j]+0.59*d[j+1]+0.11*d[j+2],l2=0.3*d[k]+0.59*d[k+1]+0.11*d[k+2];
+      const sat=Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2]);
+      col[xx]+=Math.abs(l1-l0)+Math.abs(l2-l0)+0.4*sat;
+    }
     const n=S*S,mean=sum/n,std=Math.sqrt(Math.max(0,sum2/n-mean*mean));
     const sig=new Float32Array(192);
     for(let by=0;by<8;by++)for(let bx=0;bx<8;bx++){
@@ -359,9 +383,36 @@ async function analyzeImg(it){
       for(let y=0;y<8;y++)for(let xx=0;xx<8;xx++){const i=((by*8+y)*S+bx*8+xx)*4;r+=d[i];g+=d[i+1];bl+=d[i+2]}
       const k=(by*8+bx)*3;sig[k]=r/64;sig[k+1]=g/64;sig[k+2]=bl/64;
     }
-    Object.assign(a,{ok:true,uniq:set.size,flat:flat/pairs,edge:edge/pairs,mean,std,asp,sig});
+    Object.assign(a,{ok:true,uniq:set.size,flat:flat/pairs,edge:edge/pairs,mean,std,asp,sig,col});
   }catch(e){}
   it._a=a;return a;
+}
+// ---- 横長写真:いい所を選び、左右に動かす ----
+const PANLBL={auto:'↔ 自動',lr:'→ 右へ',rl:'← 左へ',fix:'● 固定'};
+function panPlan(it,nw,nh){
+  const a=it._a||{},ar=(a.asp?1/a.asp:(nw&&nh?nw/nh:1));
+  const wf=ar>0.5625?Math.min(1,0.5625/ar):1;
+  const mode=it._pan||'auto';
+  const res={ar,wf,c0:0.5,c1:0.5,tall:ar<0.5625,mode};
+  if(res.tall||wf>=0.995)return res;
+  const lo=wf/2,hi=1-wf/2,cl=v=>Math.max(lo,Math.min(hi,v));
+  // いちばん見どころのある位置(輪郭・色の多い所)
+  let c=0.5;
+  if(a.col){
+    const S=a.col.length,w=Math.max(1,Math.round(wf*S)),sm=new Float32Array(S);
+    for(let i=0;i<S;i++){let t=0,n=0;for(let k=-2;k<=2;k++){const j=i+k;if(j>=0&&j<S){t+=a.col[j];n++}}sm[i]=t/n}
+    const pre=[0];for(let i=0;i<S;i++)pre.push(pre[i]+sm[i]);
+    let best=-1,bs=0;
+    for(let st=0;st+w<=S;st++){const cc=(st+w/2)/S,sc=(pre[st+w]-pre[st])*(1-0.25*Math.abs(cc-0.5)*2);if(sc>best){best=sc;bs=st}}
+    c=(bs+w/2)/S;
+  }
+  c=cl(c);
+  const D=Math.min(1-wf,0.55);
+  if(mode==='fix'||D<0.1){res.c0=res.c1=c;return res}
+  if(mode==='lr'){let s0=cl(c-D/2),e=cl(s0+D);s0=cl(e-D);res.c0=s0;res.c1=e}
+  else if(mode==='rl'){let s0=cl(c+D/2),e=cl(s0-D);s0=cl(e+D);res.c0=s0;res.c1=e}
+  else{const dir=c<0.5?1:-1;const s0=cl(c+dir*D),e=cl(s0-dir*D);res.c0=s0;res.c1=e}
+  return res;
 }
 function junkReason(it,a){
   const nm=it.file.name||'';
@@ -784,7 +835,8 @@ async function prep(it,len,keepAudio,ac,vgain){
   if(it.type==='image'){
     const bmp=await createImageBitmap(it.file,{imageOrientation:'from-image'}).catch(async()=>{
       const im=new Image();im.src=it.url;await im.decode();return im});
-    return {kind:'image',src:bmp,w:bmp.width,h:bmp.height,fx:fxMode==='auto'?autoFx(bmp):FXP[fxMode],close(){bmp.close&&bmp.close()}};
+    await analyzeImg(it);const plan=panPlan(it,bmp.width,bmp.height);
+    return {kind:'image',plan,src:bmp,w:bmp.width,h:bmp.height,fx:fxMode==='auto'?autoFx(bmp):FXP[fxMode],close(){bmp.close&&bmp.close()}};
   }
   const v=document.createElement('video');
   v.src=it.url;v.playsInline=true;v.preload='auto';
@@ -1037,7 +1089,16 @@ $('go').onclick=async()=>{
         if(lt>=d)break;
         const alpha=Math.min(1,Math.max(0,lt)/FADE);
         let zoom=1,px=0,py=0;
-        if(cur.kind==='image'&&kb){const p=Math.max(0,lt)/d;zoom=1.02+0.12*p;px=dirX*(p-0.5);py=dirY*(p-0.5)}
+        if(cur.kind==='image'){
+          const pl=cur.plan,p=Math.min(1,Math.max(0,lt)/d),e=p*p*(3-2*p);
+          const panning=pl&&!pl.tall&&pl.wf<0.995;
+          if(panning){
+            zoom=kb?1.0+0.05*p:1.0;
+            const c=kb?pl.c0+(pl.c1-pl.c0)*e:(pl.c0+pl.c1)/2;
+            const dw=cur.w*Math.max(W/cur.w,H/cur.h)*zoom;
+            px=Math.max(-1,Math.min(1,dw*(1-2*c)/(dw-W)));py=0;
+          }else if(kb){zoom=1.02+0.12*p;px=dirX*(p-0.5);py=dirY*(p-0.5)}
+        }
         drawCover(cur.src,cur.w,cur.h,W,H,zoom,px,py,alpha,cur.fx);
         drawCaption(W,H,Math.max(0,lt),d,it.caption.trim());
         drawTitle(W,H,gt,title,sub);
