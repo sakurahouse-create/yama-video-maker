@@ -31,7 +31,10 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 input[type=date]{font:inherit;padding:8px;border-radius:8px;border:1px solid #3a5a49;background:#0f1d17;color:var(--ink);width:100%}
 #list{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
 .it{position:relative;border-radius:8px;overflow:hidden;background:#0f1d17;aspect-ratio:9/16}
-.it img,.it video{width:100%;height:100%;object-fit:cover;display:block}
+.it img,.it video{width:100%;height:100%;object-fit:contain;display:block}
+.it .cut{position:absolute;background:rgba(0,0,0,.62);pointer-events:none;border:0 dashed #ffd24d}
+#lb{position:fixed;inset:0;background:#000e;z-index:50;display:flex;align-items:center;justify-content:center}
+#lb img{max-width:100%;max-height:100%}
 .it .tag{position:absolute;left:4px;top:4px;background:#000a;border-radius:6px;font-size:11px;padding:1px 6px}
 .it .ctl{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;background:#000b;padding:2px}
 .it .ctl button{padding:4px 8px;font-size:14px;background:transparent}
@@ -67,6 +70,7 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
   <label id="pdwrap" class="hide">日付を指定して追加<input id="pickdate" type="date"></label>
   <div id="dates"></div>
   <div id="list"></div>
+  <div class="note" style="margin-top:6px">一覧は写真の全体を表示します。<b>暗い部分は動画では映らない範囲</b>です(端に写った人などの確認に使えます)。タップで拡大。</div>
   <div class="chk" style="margin-top:10px"><input id="smart" type="checkbox" checked><label for="smart" style="margin:0">🧹 写真を自動で整理(スクリーンショット除外・似た写真は短く/省略)</label></div>
   <div id="smartmsg" class="note"></div>
   <div id="sum" class="note" style="margin-top:8px"></div>
@@ -298,6 +302,17 @@ function render(){
     const m=document.createElement(it.type==='video'?'video':'img');
     m.src=it.url;if(it.type==='video'){m.muted=true;m.preload='metadata';m.playsInline=true}
     d.appendChild(m);
+    // 全体を表示し、動画で切れる範囲(中央の縦長)の外側を暗くする
+    const place=(nw,nh)=>{
+      if(!nw||!nh)return;
+      d.querySelectorAll('.cut').forEach(x=>x.remove());
+      const H=16/9,s=Math.min(1/nw,H/nh),iw=nw*s,ih=nh*s,ar=nw/nh;
+      const mk=(l,t,w,h)=>{const e=document.createElement('div');e.className='cut';e.style.cssText=`left:${l}%;top:${t}%;width:${w}%;height:${h}%`;d.appendChild(e)};
+      if(ar>0.5625+0.005){const f=0.5625/ar,bw=iw*(1-f)/2*100,t=(H-ih)/2/H*100,h=ih/H*100;mk((1-iw)/2*100,t,bw,h);mk((1-iw)/2*100+iw*100-bw,t,bw,h)}
+      else if(ar<0.5625-0.005){const g=ar/0.5625,bh=ih*(1-g)/2/H*100,l=(1-iw)/2*100,w=iw*100,t0=(H-ih)/2/H*100;mk(l,t0,w,bh);mk(l,t0+ih/H*100-bh,w,bh)}
+    };
+    if(it.type==='video')m.onloadedmetadata=()=>place(m.videoWidth,m.videoHeight);else m.onload=()=>place(m.naturalWidth,m.naturalHeight);
+    if(it.type!=='video')m.onclick=()=>{const lb=document.createElement('div');lb.id='lb';const im=document.createElement('img');im.src=it.url;lb.appendChild(im);lb.onclick=()=>lb.remove();document.body.appendChild(lb)};
     if($('smart').checked&&it._skip)d.style.opacity='.35';
     const t=document.createElement('span');t.className='tag';t.textContent=($('smart').checked&&it._skip)?('除外：'+it._skip):it.type==='video'?'🎞 動画':(i+1);d.appendChild(t);
     const c=document.createElement('div');c.className='ctl';
