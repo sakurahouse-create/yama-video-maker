@@ -77,7 +77,13 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
   <div class="note">写真ごとの文字(テロップ)は、上の写真の下の欄に入力します。</div>
   <label for="bgm" style="margin-top:12px">BGM(任意・端末内の音楽ファイル)</label>
   <input id="bgm" type="file" accept="audio/*">
-  <div class="chk"><input id="beat" type="checkbox" checked><label for="beat" style="margin:0">音楽のビートに合わせて切り替える</label></div>
+  <div class="chk" style="margin-top:12px"><input id="autobgm" type="checkbox"><label for="autobgm" style="margin:0">🎵 写真に合った音楽を自動で作る(BGMファイルより優先)</label></div>
+  <div id="autobox" class="hide">
+    <audio id="autoaud" controls style="width:100%;margin-top:8px"></audio>
+    <button id="compose" style="width:100%;margin-top:6px">ぅの曲にする</button>
+    <div class="note" id="automsg"></div>
+  </div>
+    <div class="chk"><input id="beat" type="checkbox" checked><label for="beat" style="margin:0">音楽のビートに合わせて切り替える</label></div>
   <div id="bpm" class="note"></div>
   <div class="chk"><input id="keep" type="checkbox"><label for="keep" style="margin:0">動画の元の音(風の音など)も入れる</label></div>
 </div>
@@ -315,6 +321,7 @@ function analyzeBeats(buf){
 }
 $('bgm').onchange=async()=>{
   beat=null;$('bpm').textContent='';
+  if($('bgm').files[0]&&$('autobgm').checked){$('autobgm').checked=false;$('autobox').classList.add('hide')}
   const f=$('bgm').files[0];if(!f){summary();return}
   $('bpm').textContent='音楽のテンポを調べています…';
   try{
@@ -328,6 +335,151 @@ $('bgm').onchange=async()=>{
 
 // ---- 作成 ----
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
+// ---- 写真に合わせた自動作曲 ----
+let autoSeed=1,composing=false;
+const MOODS={
+  snow:{n:'雪・白い景色',label:'静かで澄んだ',bpm:76,root:2,prog:[[0,'maj7'],[9,'m7'],[5,'maj7'],[7,'sus']],drums:0,arp:'sparse',lead:'bell',pent:[0,2,4,7,9],dens:0},
+  sky:{n:'青空',label:'明るく爽やかな',bpm:112,root:0,prog:[[0,'maj'],[7,'maj'],[9,'min'],[5,'maj']],drums:2,arp:'eighth',lead:'pluck',pent:[0,2,4,7,9],dens:2},
+  autumn:{n:'紅葉',label:'あたたかく懐かしい',bpm:88,root:9,prog:[[0,'min'],[8,'maj'],[3,'maj'],[10,'maj']],drums:1,arp:'quarter',lead:'pluck',pent:[0,3,5,7,10],dens:1},
+  forest:{n:'新緑・森',label:'やさしく穏やかな',bpm:96,root:7,prog:[[0,'maj7'],[9,'m7'],[5,'maj7'],[7,'maj']],drums:1,arp:'eighth',lead:'flute',pent:[0,2,4,7,9],dens:1},
+  haze:{n:'もや・曇り',label:'ゆったり幻想的な',bpm:70,root:5,prog:[[0,'maj7'],[9,'m7'],[5,'maj7'],[7,'maj']],drums:0,arp:'sparse',lead:'bell',pent:[0,2,4,7,9],dens:0},
+  normal:{n:'いろいろ',label:'のびやかな',bpm:100,root:0,prog:[[0,'maj'],[9,'min'],[5,'maj'],[7,'maj']],drums:1,arp:'quarter',lead:'pluck',pent:[0,2,4,7,9],dens:1}
+};
+const CH={maj:[0,4,7],min:[0,3,7],maj7:[0,4,7,11],m7:[0,3,7,10],sus:[0,5,7]};
+const mtof=m=>440*Math.pow(2,(m-69)/12);
+function rng(seed){let a=seed>>>0;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+async function photoMood(V){
+  const cnt={};let n=0;
+  const imgs=V.filter(i=>i.type==='image');
+  const step=Math.max(1,Math.floor(imgs.length/14));
+  for(let k=0;k<imgs.length&&n<14;k+=step){
+    try{const b=await createImageBitmap(imgs[k].file);const m=autoFx(b).mood;b.close&&b.close();n++;cnt[m]=(cnt[m]||0)+1}catch(e){}
+  }
+  const map={'雪・白い景色':'snow','青空':'sky','紅葉・暖かい色':'autumn','新緑・森':'forest','もや・曇りをくっきり':'haze'};
+  let best='normal',bc=0;
+  for(const [k,v] of Object.entries(cnt)){if(map[k]&&v>bc&&v>=Math.max(1,n*0.25)){bc=v;best=map[k]}}
+  return {mood:best,n,cnt};
+}
+async function renderMusic(M,seed){
+  const SR=44100,beats=64,spb=60/M.bpm,len=Math.round(beats*spb*SR),tail=Math.round(2.5*SR);
+  const oc=new OfflineAudioContext(2,len+tail,SR);
+  const R=rng(seed*7919+M.bpm);
+  const master=oc.createGain();master.gain.value=0.85;
+  const comp=oc.createDynamicsCompressor();comp.threshold.value=-14;comp.ratio.value=3;
+  master.connect(comp);comp.connect(oc.destination);
+  // 簡易リバーブ
+  const irLen=Math.round(1.8*SR),ir=oc.createBuffer(2,irLen,SR);
+  for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<irLen;i++)d[i]=(R()*2-1)*Math.pow(1-i/irLen,2.6)}
+  const conv=oc.createConvolver();conv.buffer=ir;const wet=oc.createGain();wet.gain.value=0.3;conv.connect(wet);wet.connect(master);
+  const dry=oc.createGain();dry.gain.value=1;dry.connect(master);dry.connect(conv);
+  const out=(node,send)=>{node.connect(dry)};
+  const env=(g,t,a,d,peak,end)=>{g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(peak,t+a);g.gain.exponentialRampToValueAtTime(0.0001,t+Math.max(a+0.02,d));};
+  function tone(type,f,t,dur,peak,{a=0.005,lp=0,detune=0}={}){
+    const o=oc.createOscillator();o.type=type;o.frequency.value=f;o.detune.value=detune;
+    const g=oc.createGain();env(g,t,a,dur,peak);
+    let n=o;if(lp){const b=oc.createBiquadFilter();b.type='lowpass';b.frequency.value=lp;o.connect(b);n=b}
+    n.connect(g);g.connect(dry);o.start(t);o.stop(t+dur+0.05);
+  }
+  function pad(f,t,dur,peak){
+    for(const dt of [-7,7]){
+      const o=oc.createOscillator();o.type='sawtooth';o.frequency.value=f;o.detune.value=dt;
+      const b=oc.createBiquadFilter();b.type='lowpass';b.frequency.value=1100;
+      const g=oc.createGain();g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(peak,t+0.45);g.gain.setValueAtTime(peak,t+dur-0.2);g.gain.linearRampToValueAtTime(0.0001,t+dur+0.5);
+      o.connect(b);b.connect(g);g.connect(dry);o.start(t);o.stop(t+dur+0.6);
+    }
+  }
+  const noiseBuf=oc.createBuffer(1,SR,SR);{const d=noiseBuf.getChannelData(0);for(let i=0;i<SR;i++)d[i]=R()*2-1}
+  function noise(t,dur,type,freq,peak){
+    const s=oc.createBufferSource();s.buffer=noiseBuf;const f=oc.createBiquadFilter();f.type=type;f.frequency.value=freq;
+    const g=oc.createGain();env(g,t,0.002,dur,peak);s.connect(f);f.connect(g);g.connect(dry);s.start(t,R()*0.5);s.stop(t+dur+0.05);
+  }
+  function kick(t,peak){
+    const o=oc.createOscillator();o.type='sine';o.frequency.setValueAtTime(130,t);o.frequency.exponentialRampToValueAtTime(42,t+0.16);
+    const g=oc.createGain();env(g,t,0.002,0.28,peak);o.connect(g);g.connect(master);o.start(t);o.stop(t+0.32);
+  }
+  const bars=beats/4,chordAt=b=>M.prog[b%4];
+  const chordNotes=(b,oct)=>{const [r,ty]=chordAt(b);return CH[ty].map(i=>48+M.root+r+i+oct)};
+  let prev=76+M.root%12-(M.root>6?12:0);
+  const scale=[];for(let o=60;o<=96;o+=12)for(const p of M.pent){const m=o+((M.root+p)%12);scale.push(m)}
+  scale.sort((a,b)=>a-b);
+  const lo=72,hi=88,pool=scale.filter(m=>m>=lo&&m<=hi);
+  const patsByDens=[[[0,4],[0,6],[2,6],[0]],[[0,3,4,6],[0,2,4],[0,3,6],[2,4,7],[0,4,6]],[[0,2,3,4,6],[0,1,3,4,6,7],[0,2,4,5,7],[0,3,4,6,7]]];
+  for(let b=0;b<bars;b++){
+    const t0=b*4*spb,sec=b>=8?1:0,cn=chordNotes(b,0);
+    // パッド
+    for(const m of cn)pad(mtof(m),t0,4*spb,0.05);
+    // ベース
+    const root=cn[0]-12;
+    tone('sine',mtof(root),t0,spb*1.8,0.32,{a:0.01});
+    if(M.dens>0||sec)tone('sine',mtof(root),t0+2*spb,spb*1.6,0.26,{a:0.01});
+    // アルペジオ
+    const arp=chordNotes(b,12);
+    const slots=M.arp==='eighth'?[0,1,2,3,4,5,6,7]:M.arp==='quarter'?[0,2,4,6]:[0,4];
+    slots.forEach((s,i)=>{if(M.arp==='sparse'&&b%2&&i)return;tone('triangle',mtof(arp[i%arp.length]),t0+s*spb/2,spb*(M.arp==='eighth'?0.9:1.6),M.arp==='eighth'?0.045:0.06,{lp:2800})});
+    // メロディ
+    const pats=patsByDens[Math.min(2,M.dens+(sec?1:0))];
+    const pat=pats[Math.floor(R()*pats.length)];
+    pat.forEach((s,i)=>{
+      let cand=pool.slice().sort((x,y)=>Math.abs(x-prev)-Math.abs(y-prev));
+      if(i===0){const ct=cn.map(m=>{let x=m;while(x<lo)x+=12;while(x>hi)x-=12;return x});cand=ct.sort((x,y)=>Math.abs(x-prev)-Math.abs(y-prev))}
+      const pick=cand[Math.min(cand.length-1,Math.floor(R()*R()*3))];prev=pick;
+      const t=t0+s*spb/2,f=mtof(pick);
+      if(M.lead==='bell'){tone('sine',f,t,2.2,0.12,{a:0.004});tone('sine',f*2.01,t,0.9,0.04,{a:0.004})}
+      else if(M.lead==='flute'){const o=oc.createOscillator();o.type='sine';o.frequency.value=f;const lf=oc.createOscillator();lf.frequency.value=5;const lg=oc.createGain();lg.gain.value=f*0.004;lf.connect(lg);lg.connect(o.frequency);const g=oc.createGain();g.gain.setValueAtTime(0.0001,t);g.gain.linearRampToValueAtTime(0.11,t+0.07);g.gain.exponentialRampToValueAtTime(0.0001,t+spb*1.6);o.connect(g);g.connect(dry);o.start(t);lf.start(t);o.stop(t+spb*1.7);lf.stop(t+spb*1.7)}
+      else{tone('triangle',f,t,0.9,0.14,{a:0.004,lp:3500});tone('sine',f*2,t,0.4,0.03,{a:0.004})}
+    });
+    // ドラム
+    if(M.drums>=1){
+      kick(t0,0.5);kick(t0+2*spb,0.42);
+      if(M.drums>=2){kick(t0+spb,0.38);kick(t0+3*spb,0.38);noise(t0+spb,0.14,'bandpass',1900,0.12);noise(t0+3*spb,0.14,'bandpass',1900,0.12)}
+      for(let s=0;s<8;s++){if(M.drums>=2||s%2)noise(t0+s*spb/2,0.045,'highpass',7500,s%2?0.05:0.03)}
+    }
+  }
+  const full=await oc.startRendering();
+  // しっぽを頭に重ねて、つなぎ目をなめらかに
+  const buf=new AudioBuffer({length:len,numberOfChannels:2,sampleRate:SR});
+  let peak=0;
+  for(let c=0;c<2;c++){const s=full.getChannelData(c),d=buf.getChannelData(c);
+    for(let i=0;i<len;i++)d[i]=s[i]+(i<tail?s[len+i]:0);
+    for(let i=0;i<len;i++){const v=Math.abs(d[i]);if(v>peak)peak=v}}
+  const k=peak>0?0.8/peak:1;
+  for(let c=0;c<2;c++){const d=buf.getChannelData(c);for(let i=0;i<len;i++)d[i]*=k}
+  return buf;
+}
+function wavUrl(buf){
+  const n=buf.length,ch=2,sr=buf.sampleRate,ab=new ArrayBuffer(44+n*ch*2),v=new DataView(ab);
+  const ws=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  ws(0,'RIFF');v.setUint32(4,36+n*4,true);ws(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,2,true);v.setUint32(24,sr,true);v.setUint32(28,sr*4,true);v.setUint16(32,4,true);v.setUint16(34,16,true);ws(36,'data');v.setUint32(40,n*4,true);
+  const a=buf.getChannelData(0),b=buf.getChannelData(1);let o=44;
+  for(let i=0;i<n;i++){v.setInt16(o,Math.max(-1,Math.min(1,a[i]))*32767,true);v.setInt16(o+2,Math.max(-1,Math.min(1,b[i]))*32767,true);o+=4}
+  return URL.createObjectURL(new Blob([ab],{type:'audio/wav'}));
+}
+async function compose(reroll){
+  if(composing)return;composing=true;
+  const bt=$('compose');bt.disabled=true;$('automsg').textContent='写真の雰囲気を調べています…';
+  try{
+    if(reroll)autoSeed++;
+    const V=vis();const pm=await photoMood(V);const M=MOODS[pm.mood];
+    $('automsg').textContent=`「${M.n}」の写真が多いので、${M.label}曲を作っています…`;
+    await wait(30);
+    const buf=await renderMusic(M,autoSeed);
+    const period=60/M.bpm;
+    beat={period,offset:0,bpm:M.bpm,buffer:buf,auto:true};
+    if($('autoaud').dataset.u)URL.revokeObjectURL($('autoaud').dataset.u);
+    const u=wavUrl(buf);$('autoaud').dataset.u=u;$('autoaud').src=u;
+    $('automsg').textContent=`「${M.n}」の写真が多いので、${M.label}曲(テンポ ${M.bpm})を作りました。気に入らなければ「別の曲にする」を押してください。`;
+    $('bpm').textContent=`テンポ：${M.bpm} BPM(自動作曲)`;
+    $('bgm').value='';summary();
+  }catch(e){$('automsg').textContent='作曲できませんでした('+e.message+')'}
+  composing=false;bt.disabled=false;
+}
+$('autobgm').onchange=async()=>{
+  const on=$('autobgm').checked;$('autobox').classList.toggle('hide',!on);
+  if(on){if(!(beat&&beat.auto))await compose(false)}
+  else{if(beat&&beat.auto){beat=null;$('bpm').textContent=''}summary()}
+};
+$('compose').onclick=()=>compose(true);
+
 const raf=()=>new Promise(r=>requestAnimationFrame(r));
 
 function pickMime(){
@@ -541,7 +693,8 @@ $('go').onclick=async()=>{
   await ac.resume().catch(()=>{});
   const dest=ac.createMediaStreamDestination();
   const master=ac.createGain();master.connect(dest);
-  const keep=$('keep').checked,hasBgm=!!$('bgm').files[0];
+  if($('autobgm').checked&&!(beat&&beat.auto))await compose(false);
+  const keep=$('keep').checked,hasBgm=!!$('bgm').files[0]||!!(beat&&beat.auto&&$('autobgm').checked);
   const vgain=ac.createGain();vgain.gain.value=hasBgm?0.5:1;vgain.connect(master);
 
   const useBeat=$('beat').checked&&beat;
@@ -555,7 +708,7 @@ $('go').onclick=async()=>{
       bgmSrc=ac.createBufferSource();bgmSrc.buffer=buf;bgmSrc.loop=true;
       if(useBeat){ // 最初の拍を動画の頭に合わせ、ループも拍の整数倍にする
         bgmSrc.loopStart=beat.offset;
-        bgmSrc.loopEnd=beat.offset+Math.max(1,Math.floor((buf.duration-beat.offset)/beat.period))*beat.period;
+        bgmSrc.loopEnd=beat.offset+Math.max(1,Math.floor((buf.duration-beat.offset)/beat.period+1e-3))*beat.period;
       }
       bg=ac.createGain();bgmSrc.connect(bg);bg.connect(master);
     }catch(e){alert('BGMを読み込めませんでした。BGMなしで作ります。');bgmSrc=null}
