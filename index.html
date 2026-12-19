@@ -39,6 +39,7 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 .th4{display:grid;grid-template-columns:repeat(2,40px);gap:3px;flex:none}
 .th4 img{width:40px;height:40px;object-fit:cover;border-radius:5px;display:block}
 .dhead{margin-top:6px}
+.day .ed{margin-top:4px;padding:4px 10px;font-size:12px;background:#2b4a3a;border-radius:8px;font-weight:400}
 input[type=date]{font:inherit;padding:8px;border-radius:8px;border:1px solid #3a5a49;background:#0f1d17;color:var(--ink);width:100%}
 #list{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:10px}
 .it{position:relative;border-radius:8px;overflow:hidden;background:#0f1d17;aspect-ratio:9/16}
@@ -311,6 +312,8 @@ async function peakName(g){
     await dbSet(ck,name);return name;
   }catch(e){return null}
 }
+// YAMAPの活動日記(日付→山名)。登ったあとは yamap.json を更新
+const YP=fetch('yamap.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{}).catch(()=>({}));
 const dayInfo={},dayChecked=new Set();let dayShow=14,mtOnly=true,dayBusy=false;
 async function loadDay(k,list){
   if(dayInfo[k]&&dayInfo[k].done)return dayInfo[k];
@@ -326,6 +329,9 @@ async function loadDay(k,list){
       I.thumbs.push(u)}catch(_){}
   }
   if(!I.thumbs.length){const v=list.find(e=>!/\.(jpe?g|png|webp)$/i.test(e.p));if(v)I.video=true}
+  const YM=await YP,man=await dbGet('name:'+k);
+  if(man){I.name=man;I.src='manual';I.done=true;return I}
+  if(YM[k]){I.name=YM[k];I.src='yamap';I.done=true;return I}
   if(cached){I.name=cached.name;I.alt=cached.alt;I.nogps=cached.nogps;I.done=true;return I}
   // 撮影場所：いちばん標高が高い所
   let top=null;
@@ -350,13 +356,13 @@ function showPool(){
   if(!keys.length){P.textContent='このフォルダに写真・動画が見つかりませんでした';return}
   const addDay=async k=>{const fs=await Promise.all(m.get(k).map(e=>fileAt(e).catch(()=>null)));await addFiles(fs.filter(Boolean))};
   const bar=document.createElement('div');bar.className='dhead';
-  bar.innerHTML=`<label class="chk" style="margin:0"><input type="checkbox" id="mtonly" ${mtOnly?'checked':''}> 山に行った日だけ表示</label>`;
+  bar.innerHTML=`<label class="chk" style="margin:0"><input type="checkbox" id="mtonly" ${mtOnly?'checked':''}> 山に行った日だけ表示</label><div class="note">🟢 YAMAPの活動日記の山名 ／ ✏️ 自分で入れた山名</div>`;
   P.appendChild(bar);
   const L=document.createElement('div');L.className='days';P.appendChild(L);
   const shown=keys.slice(0,dayShow);
   shown.forEach(k=>{
     const I=dayInfo[k]||{};
-    if(mtOnly&&I.done&&!I.name&&!I.nogps&&!I.err)return;
+    if(mtOnly&&I.done&&!I.name)return;
     const [y,mo,d]=k.split('-'),wd=WD[new Date(+y,mo-1,+d).getDay()];
     const row=document.createElement('label');row.className='day'+(dayChecked.has(k)?' on':'');
     const cb=document.createElement('input');cb.type='checkbox';cb.checked=dayChecked.has(k);
@@ -364,11 +370,15 @@ function showPool(){
     const info=document.createElement('div');info.className='dinfo';
     const t=document.createElement('div');t.className='dt';t.textContent=`${+mo}/${+d}(${wd})`;
     const n=document.createElement('div');n.className='dn';
-    n.textContent=!I.done?'山名を調べています…':I.name?`⛰️ ${I.name}`+(I.alt?`（${I.alt}m地点まで）`:''):I.err?'山名を調べられませんでした(電波を確認)':I.nogps?'場所の記録なし':'山以外';
+    n.textContent=!I.done?'山名を調べています…':I.name?(I.src==='yamap'?'🟢 ':I.src==='manual'?'✏️ ':'⛰️ ')+I.name+(I.alt&&!I.src?`（${I.alt}m地点まで）`:''):I.err?'山名を調べられませんでした(電波を確認)':I.nogps?'場所の記録なし':'山以外';
     const c=document.createElement('div');c.className='dc';c.textContent=`${m.get(k).length}件`+(y!==String(new Date().getFullYear())?` ・ ${y}年`:'');
     const th=document.createElement('div');th.className='th4';
     (I.thumbs||[]).forEach(u=>{const im=document.createElement('img');im.src=u;im.alt='';th.appendChild(im)});
-    info.append(t,n,c);row.append(cb,info,th);L.appendChild(row);
+    const ed=document.createElement('button');ed.type='button';ed.className='ed';ed.textContent=I.name?'山名を直す':'山名を入れる';
+    ed.onclick=async ev=>{ev.preventDefault();ev.stopPropagation();
+      const v=prompt(`${+mo}/${+d} の山名(空欄で自動に戻す)`,I.name||'');if(v===null)return;
+      const nv=v.trim();await dbSet('name:'+k,nv||null);delete dayInfo[k];if(dayInfo[k]===undefined){}showPool()};
+    info.append(t,n,c,ed);row.append(cb,info,th);L.appendChild(row);
   });
   if(keys.length>dayShow){const more=document.createElement('button');more.textContent='もっと前の日を見る';more.style.cssText='width:100%;margin-top:8px;background:#2b4a3a';more.onclick=()=>{dayShow+=14;showPool();fillDays()};P.appendChild(more)}
   const go=document.createElement('button');go.id='addchk';go.style.cssText='width:100%;margin-top:10px';P.appendChild(go);
