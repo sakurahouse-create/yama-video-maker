@@ -27,7 +27,18 @@ input[type=range]{width:100%;accent-color:var(--acc)}
 #dates button{padding:6px 12px;font-size:13px;background:#2b4a3a;border-radius:999px}
 #dates button.on{background:var(--acc);color:#0b2013}
 #pooldates{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-#pooldates button{padding:6px 12px;font-size:13px;background:#2b4a3a;border-radius:999px}
+#pooldates>button{font-size:15px}
+.days{display:grid;gap:8px;margin-top:8px}
+.day{display:flex;gap:10px;align-items:center;background:#0f1d17;border:2px solid #2b4a3a;border-radius:12px;padding:8px 10px;cursor:pointer;margin:0}
+.day.on{border-color:var(--acc);background:#16301f}
+.day input{width:24px;height:24px;flex:none;accent-color:var(--acc)}
+.dinfo{flex:1;min-width:0}
+.dt{font-weight:700;font-size:16px}
+.dn{font-size:14px;color:var(--acc);overflow-wrap:anywhere}
+.dc{font-size:12px;color:var(--sub)}
+.th4{display:grid;grid-template-columns:repeat(2,40px);gap:3px;flex:none}
+.th4 img{width:40px;height:40px;object-fit:cover;border-radius:5px;display:block}
+.dhead{margin-top:6px}
 input[type=date]{font:inherit;padding:8px;border-radius:8px;border:1px solid #3a5a49;background:#0f1d17;color:var(--ink);width:100%}
 #list{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:10px}
 .it{position:relative;border-radius:8px;overflow:hidden;background:#0f1d17;aspect-ratio:9/16}
@@ -229,6 +240,108 @@ async function resolveUnknown(list,onProg){
     onProg(Math.min(list.length,i+P),list.length);
   }
 }
+// ---- 撮影場所(GPS)とサムネイル(EXIFの小さい画像)を読む ----
+async function exifInfo(file){
+  const out={};
+  try{
+    const buf=await file.slice(0,262144).arrayBuffer(),dv=new DataView(buf);
+    if(dv.getUint16(0)!==0xFFD8)return out;
+    let p=2;
+    while(p<dv.byteLength-10){
+      const m=dv.getUint16(p),len=dv.getUint16(p+2);
+      if(m===0xFFE1&&dv.getUint32(p+4)===0x45786966){
+        const t=p+10,le=dv.getUint16(t)===0x4949;
+        const u16=o=>dv.getUint16(t+o,le),u32=o=>dv.getUint32(t+o,le);
+        const ent=(off,tag)=>{const n=u16(off);for(let i=0;i<n;i++){const e=off+2+i*12;if(u16(e)===tag)return e}return null};
+        const rat=o=>{const a=u32(o),b=u32(o+4);return b?a/b:0};
+        const ifd0=u32(4);
+        const g=ent(ifd0,0x8825);
+        if(g!=null){
+          const go=u32(g+8);
+          const la=ent(go,2),lr=ent(go,1),lo=ent(go,4),lor=ent(go,3),al=ent(go,6);
+          if(la!=null&&lo!=null){
+            const dms=e=>{const o=u32(e+8);return rat(o)+rat(o+8)/60+rat(o+16)/3600};
+            let lat=dms(la),lon=dms(lo);
+            if(lr!=null&&dv.getUint8(t+lr+8)===0x53)lat=-lat;
+            if(lor!=null&&dv.getUint8(t+lor+8)===0x57)lon=-lon;
+            if(lat||lon)out.gps={lat,lon,alt:al!=null?rat(u32(al+8)):null};
+          }
+        }
+        const n0=u16(ifd0),ifd1=u32(ifd0+2+n0*12);
+        if(ifd1){const a=ent(ifd1,0x201),b=ent(ifd1,0x202);
+          if(a!=null&&b!=null){const o=u32(a+8),l=u32(b+8);if(t+o+l<=buf.byteLength)out.thumb=new Blob([buf.slice(t+o,t+o+l)],{type:'image/jpeg'})}}
+        return out;
+      }
+      if((m&0xFF00)!==0xFF00)break;
+      p+=2+len;
+    }
+  }catch(e){}
+  return out;
+}
+// 動画(MP4)の撮影場所：©xyz "+34.5678+133.1234/"
+async function mp4Gps(file){
+  try{
+    const parts=[file.slice(0,1048576),file.slice(Math.max(0,file.size-2097152))];
+    for(const b of parts){
+      const s=new TextDecoder('latin1').decode(await b.arrayBuffer());
+      const m=s.match(/([+-]\d{1,2}\.\d+)([+-]\d{1,3}\.\d+)([+-]\d+(?:\.\d+)?)?\//);
+      if(m)return {lat:+m[1],lon:+m[2],alt:m[3]?+m[3]:null};
+    }
+  }catch(e){}
+  return null;
+}
+const km=(a,b)=>{const R=6371,r=Math.PI/180,dl=(b.lat-a.lat)*r,dn=(b.lon-a.lon)*r;const x=Math.sin(dl/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+// いちばん高い所の近くにある山を、地図データ(OpenStreetMap)から探す
+async function peakName(g){
+  const ck='peak:'+g.lat.toFixed(3)+','+g.lon.toFixed(3);
+  const c=await dbGet(ck);if(c!==undefined&&c!==null)return c;
+  const q=`[out:json][timeout:20];node(around:2500,${g.lat},${g.lon})["natural"~"^(peak|volcano)$"]["name"];out 30;`;
+  try{
+    const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+    if(!r.ok)return null;
+    const j=await r.json();
+    let best=null,bd=1e9;
+    for(const n of j.elements||[]){
+      let d=km(g,{lat:n.lat,lon:n.lon});
+      const ele=parseFloat(n.tags&&n.tags.ele);
+      if(g.alt!=null&&ele)d+=Math.abs(ele-g.alt)/1000; // 標高が近い山を優先
+      if(d<bd){bd=d;best=n}
+    }
+    const name=best?(best.tags['name:ja']||best.tags.name):'';
+    await dbSet(ck,name);return name;
+  }catch(e){return null}
+}
+const dayInfo={},dayChecked=new Set();let dayShow=14,mtOnly=true,dayBusy=false;
+async function loadDay(k,list){
+  if(dayInfo[k]&&dayInfo[k].done)return dayInfo[k];
+  const I=dayInfo[k]=dayInfo[k]||{thumbs:[],name:null,alt:null};
+  const cached=await dbGet('day:'+k+':'+list.length);
+  const imgs=list.filter(e=>/\.(jpe?g)$/i.test(e.p));
+  const pick=n=>{const a=[];for(let i=0;i<n&&i<imgs.length;i++)a.push(imgs[Math.floor(i*imgs.length/Math.min(n,imgs.length))]);return a};
+  // サムネイル4枚
+  for(const e of pick(4)){
+    try{const f=await fileAt(e);const x=await exifInfo(f);let u;
+      if(x.thumb)u=URL.createObjectURL(x.thumb);
+      else{const b=await createImageBitmap(f,{resizeWidth:160,resizeQuality:'low'});const c=document.createElement('canvas');c.width=b.width;c.height=b.height;c.getContext('2d').drawImage(b,0,0);b.close&&b.close();u=c.toDataURL('image/jpeg',.7)}
+      I.thumbs.push(u)}catch(_){}
+  }
+  if(!I.thumbs.length){const v=list.find(e=>!/\.(jpe?g|png|webp)$/i.test(e.p));if(v)I.video=true}
+  if(cached){I.name=cached.name;I.alt=cached.alt;I.nogps=cached.nogps;I.done=true;return I}
+  // 撮影場所：いちばん標高が高い所
+  let top=null;
+  for(const e of pick(12)){
+    try{const x=await exifInfo(await fileAt(e));if(x.gps&&(!top||(x.gps.alt||0)>(top.alt||0)))top=x.gps}catch(_){}
+  }
+  if(!top){for(const e of list.filter(e=>/\.(mp4|mov|m4v|3gp)$/i.test(e.p)).slice(0,3)){try{const g=await mp4Gps(await fileAt(e));if(g&&(!top||(g.alt||0)>(top.alt||0)))top=g}catch(_){}}}
+  I.alt=top&&top.alt!=null?Math.round(top.alt):null;
+  I.nogps=!top;
+  if(top&&top.alt!=null&&top.alt<120)I.name='';
+  else I.name=top?await peakName(top):'';
+  I.err=I.name===null;if(I.err)I.name='';
+  if(!I.err)await dbSet('day:'+k+':'+list.length,{name:I.name,alt:I.alt,nogps:I.nogps});
+  I.done=true;return I;
+}
+const WD=['日','月','火','水','木','金','土'];
 function showPool(){
   const m=new Map();
   pool.forEach(e=>{if(!e.k)return;if(!m.has(e.k))m.set(e.k,[]);m.get(e.k).push(e)});
@@ -236,15 +349,62 @@ function showPool(){
   const P=$('pooldates');P.innerHTML='';
   if(!keys.length){P.textContent='このフォルダに写真・動画が見つかりませんでした';return}
   const addDay=async k=>{const fs=await Promise.all(m.get(k).map(e=>fileAt(e).catch(()=>null)));await addFiles(fs.filter(Boolean))};
-  keys.slice(0,12).forEach(k=>{
-    const b=document.createElement('button');b.textContent=`${dlabel(k)} (${m.get(k).length}件)を追加`;
-    b.onclick=async()=>{b.disabled=true;b.textContent='追加中…';await addDay(k);b.textContent=`${dlabel(k)} 追加済み`};
-    P.appendChild(b);
+  const bar=document.createElement('div');bar.className='dhead';
+  bar.innerHTML=`<label class="chk" style="margin:0"><input type="checkbox" id="mtonly" ${mtOnly?'checked':''}> 山に行った日だけ表示</label>`;
+  P.appendChild(bar);
+  const L=document.createElement('div');L.className='days';P.appendChild(L);
+  const shown=keys.slice(0,dayShow);
+  shown.forEach(k=>{
+    const I=dayInfo[k]||{};
+    if(mtOnly&&I.done&&!I.name&&!I.nogps&&!I.err)return;
+    const [y,mo,d]=k.split('-'),wd=WD[new Date(+y,mo-1,+d).getDay()];
+    const row=document.createElement('label');row.className='day'+(dayChecked.has(k)?' on':'');
+    const cb=document.createElement('input');cb.type='checkbox';cb.checked=dayChecked.has(k);
+    cb.onchange=()=>{cb.checked?dayChecked.add(k):dayChecked.delete(k);row.classList.toggle('on',cb.checked);upd()};
+    const info=document.createElement('div');info.className='dinfo';
+    const t=document.createElement('div');t.className='dt';t.textContent=`${+mo}/${+d}(${wd})`;
+    const n=document.createElement('div');n.className='dn';
+    n.textContent=!I.done?'山名を調べています…':I.name?`⛰️ ${I.name}`+(I.alt?`（${I.alt}m地点まで）`:''):I.err?'山名を調べられませんでした(電波を確認)':I.nogps?'場所の記録なし':'山以外';
+    const c=document.createElement('div');c.className='dc';c.textContent=`${m.get(k).length}件`+(y!==String(new Date().getFullYear())?` ・ ${y}年`:'');
+    const th=document.createElement('div');th.className='th4';
+    (I.thumbs||[]).forEach(u=>{const im=document.createElement('img');im.src=u;im.alt='';th.appendChild(im)});
+    info.append(t,n,c);row.append(cb,info,th);L.appendChild(row);
   });
+  if(keys.length>dayShow){const more=document.createElement('button');more.textContent='もっと前の日を見る';more.style.cssText='width:100%;margin-top:8px;background:#2b4a3a';more.onclick=()=>{dayShow+=14;showPool();fillDays()};P.appendChild(more)}
+  const go=document.createElement('button');go.id='addchk';go.style.cssText='width:100%;margin-top:10px';P.appendChild(go);
+  function upd(){go.disabled=!dayChecked.size;go.textContent=dayChecked.size?`✅ チェックした${dayChecked.size}日分を追加`:'日にちにチェックを入れてください'}
+  upd();
+  go.onclick=async()=>{
+    go.disabled=true;go.textContent='追加中…';
+    const ks=[...dayChecked].sort();
+    for(const k of ks)await addDay(k);
+    if(!$('title').value){const nm=[...new Set(ks.map(k=>dayInfo[k]&&dayInfo[k].name).filter(Boolean))];if(nm.length)$('title').value=nm.join('・')}
+    dayChecked.clear();showPool();
+    go.textContent='追加しました';
+  };
+  $('mtonly').onchange=e=>{mtOnly=e.target.checked;showPool()};
+  showPool.keys=shown;showPool.map=m;
   $('pdwrap').classList.remove('hide');
   $('pickdate').min=keys[keys.length-1];$('pickdate').max=keys[0];
   $('pickdate').onchange=async()=>{const k=$('pickdate').value;if(!m.get(k)){alert('その日の写真・動画は、選んだフォルダにありません');return}await addDay(k)};
+  fillDays();
 }
+// 表示中の日の山名とサムネイルを、新しい日から順に調べる
+async function fillDays(){
+  if(dayBusy)return;dayBusy=true;
+  try{
+    let i=0;
+    while(true){
+      const keys=showPool.keys||[],m=showPool.map;
+      const k=keys.find(k=>!(dayInfo[k]&&dayInfo[k].done));
+      if(!k||!m||!m.get(k))break;
+      await loadDay(k,m.get(k));
+      if(++i%2===0||true)showPool.redraw();
+    }
+  }finally{dayBusy=false}
+}
+showPool.redraw=()=>{ // チェック状態を保ったまま描き直す
+  const y=window.scrollY;const b=dayBusy;dayBusy=true;showPool();dayBusy=b;window.scrollTo(0,y)};
 if(window.showDirectoryPicker){$('dirbtn').classList.remove('hide');$('dirnote').classList.remove('hide')}
 // ---- 前回の結果を記録(IndexedDB)。2回目からは新しい写真だけ確認 ----
 const idb=(mode,fn)=>new Promise((res,rej)=>{
