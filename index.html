@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#14281d">
 <title>山動画メーカー</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600;800&family=Cormorant+Garamond:wght@500;600&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#10201a;--card:#1a3027;--ink:#eef5ee;--sub:#9db8a8;--acc:#7fd48a;--acc2:#2f7d4a;--warn:#ffb86b}
 *{box-sizing:border-box}
@@ -120,6 +122,18 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
   <input id="pd" type="range" min="1.5" max="6" step="0.5" value="3">
   <label>動画1本あたりの長さ：<b id="vv">4.0</b>秒(目安)</label>
   <input id="vd" type="range" min="2" max="10" step="0.5" value="4">
+  <label for="look">見せ方</label>
+  <select id="look" style="width:100%">
+    <option value="std">いつもの</option>
+    <option value="iyashi">🍃 癒しの景色(ゆったり・地名を明朝体で中央に)</option>
+    <option value="tempo">⚡ テンポよく(ビートで切替・ズームと光の演出)</option>
+  </select>
+  <div id="lookbox" class="hide">
+    <label for="en" style="margin-top:8px">地名の下の英語(例：OKAYAMA JAPAN)</label>
+    <input id="en" type="text" placeholder="山名から自動で入ります">
+    <div class="note">タイトル(山名)を明朝体で画面の中央に、最後まで表示します。写真は長め・動きはゆっくり、切り替えはふんわり。音楽は穏やかなピアノがおすすめです。</div>
+  </div>
+  <div id="lookbox2" class="hide note" style="margin-top:6px">音楽のビートで写真が切り替わり、切り替えの瞬間にズームと光が入ります。曲調「元気」「壮大」がおすすめです。</div>
   <label>雰囲気(フィルター)</label>
   <div id="fxs"></div>
   <div class="note" id="fxnote" style="margin-bottom:8px"></div>
@@ -1051,6 +1065,7 @@ const FXP={
   sky:{n:'青空',filter:'saturate(1.25) contrast(1.08) hue-rotate(6deg) brightness(1.02)',wash:'#3a8dff',wa:.2,vig:.25},
   film:{n:'フィルム',filter:'sepia(.28) contrast(1.12) saturate(.9) brightness(1.02)',wash:'#ffb070',wa:.12,vig:.45},
   mono:{n:'モノクロ',filter:'grayscale(1) contrast(1.2)',vig:.35},
+  iyashi:{n:'やわらか',filter:'brightness(1.05) contrast(1.04) saturate(1.1)',wash:'#ffd2a0',wa:.10,vig:.18,hidden:true},
   cine:{n:'シネマ',filter:'contrast(1.2) saturate(.8) sepia(.1) brightness(.98)',wash:'#2a6f86',wa:.22,vig:.5}
 };
 let fxMode='none';
@@ -1099,7 +1114,7 @@ function renderFx(){
   const B=$('fxs');B.innerHTML='';
   if(!canFilter){$('fxnote').textContent='この端末のブラウザはフィルターに対応していません。';return}
   const first=items[0];
-  Object.entries(FXP).forEach(([k,p])=>{
+  Object.entries(FXP).forEach(([k,p])=>{if(p.hidden)return;
     const d=document.createElement('div');d.className='fx'+(fxMode===k?' on':'');
     const th=document.createElement('div');th.className='th';
     if(first&&first.type==='image'&&!p.auto){th.style.backgroundImage=`url(${first.url})`;th.style.filter=p.filter||'none'}
@@ -1132,6 +1147,29 @@ function drawTitle(W,H,t,title,sub){
   let y=H*0.12;
   if(title)wrap(title,W*0.88).forEach(l=>{ctx.fillText(l,W/2,y);y+=fs*1.25});
   if(sub){ctx.font=`600 ${W*0.05}px "Noto Sans JP",system-ui,sans-serif`;ctx.fillText(sub,W/2,y+W*0.015)}
+  ctx.restore();
+}
+// 癒しの景色：地名(明朝体)＋英語を中央に、最後まで表示
+function drawPlaceTitle(W,H,t,T,title,en){
+  if(!title&&!en)return;
+  const a=Math.min(1,Math.max(0,(t-0.6)/1.4));if(a<=0)return;
+  ctx.save();ctx.globalAlpha=a;ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.shadowColor='rgba(0,0,0,.55)';ctx.shadowBlur=W*0.014;ctx.shadowOffsetY=W*0.002;
+  const fs=W*(title&&title.length>8?0.062:0.078);
+  ctx.font=`800 ${fs}px "Shippori Mincho","Noto Serif JP","Hiragino Mincho ProN",serif`;
+  try{ctx.letterSpacing=(fs*0.06)+'px'}catch(e){}
+  let y=H*0.43;
+  if(title){const ls=wrap(title,W*0.86);ls.forEach((l,i)=>ctx.fillText(l,W/2,y+i*fs*1.2));y+=(ls.length-1)*fs*1.2}
+  if(en){const f2=W*0.052;ctx.font=`600 ${f2}px "Cormorant Garamond","Times New Roman",serif`;try{ctx.letterSpacing=(f2*0.12)+'px'}catch(e){}ctx.fillText(en.toUpperCase(),W/2,y+fs*0.95)}
+  ctx.restore();
+}
+function drawCaptionSoft(W,H,lt,d,text){
+  if(!text)return;
+  const a=Math.min(1,lt/0.8,(d-lt)/0.6);if(a<=0)return;
+  ctx.save();ctx.globalAlpha=a;ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='top';
+  ctx.shadowColor='rgba(0,0,0,.6)';ctx.shadowBlur=W*0.012;
+  const fs=W*0.045;ctx.font=`600 ${fs}px "Shippori Mincho","Noto Serif JP",serif`;
+  wrap(text,W*0.8).forEach((l,i)=>ctx.fillText(l,W/2,H*0.78+i*fs*1.5));
   ctx.restore();
 }
 function drawCaption(W,H,lt,d,text){
@@ -1215,6 +1253,26 @@ function mrRecorder(mime,hq,dest){
     async finish(){rec.stop();await done;return new Blob(chunks,{type:mime.split(';')[0]})}};
 }
 
+
+// ---- 見せ方 ----
+const PREF=[[/那岐|蒜山|遙照|遥照|高清水|大畝|井水|泉山|和気|後山|船木|駒の尾|星山|櫃ヶ山|竹林寺|杉山|龍王山|妙見|軽部|阿部山|沙美|鬼城|経山|熊山|富栄|大空山|猫山|三ヶ上|高丸|向山|伽藍|四尋|たんご|千軒/,'OKAYAMA JAPAN'],
+ [/大山|弥山|伯州|三鈷|甲ヶ山|船上/,'TOTTORI JAPAN'],[/比婆|烏帽子|吾妻|池ノ段|毛無|牛曳|伊良谷|竜王山|道後|岩樋|猿政/,'HIROSHIMA JAPAN'],
+ [/三瓶/,'SHIMANE JAPAN'],[/氷ノ山/,'HYOGO JAPAN'],[/剣山|次郎笈|丸石/,'TOKUSHIMA JAPAN'],[/三嶺|西熊|天狗塚|カヤハゲ/,'KOCHI JAPAN'],
+ [/石鎚|瓶ヶ森|伊予富士|東黒森|二ノ森/,'EHIME JAPAN'],[/久住|中岳|大船山|星生|稲星|白口/,'OITA JAPAN'],[/岩手山/,'IWATE JAPAN'],[/岩木山/,'AOMORI JAPAN'],
+ [/月山/,'YAMAGATA JAPAN'],[/蔵王/,'MIYAGI · YAMAGATA JAPAN'],[/鳥海/,'AKITA · YAMAGATA JAPAN'],[/高尾山/,'TOKYO JAPAN']];
+function autoEn(t){t=t||'';for(const [re,v] of PREF)if(re.test(t))return v;return t?'JAPAN':''}
+$('look').onchange=()=>{
+  const v=$('look').value;
+  $('lookbox').classList.toggle('hide',v!=='iyashi');$('lookbox2').classList.toggle('hide',v!=='tempo');
+  if(v==='iyashi'){
+    $('pd').value=4.5;$('pd').oninput();$('vd').value=6;$('vd').oninput();
+    if(!$('en').value)$('en').placeholder=autoEn($('title').value)||'例：OKAYAMA JAPAN';
+    if($('autobgm').checked&&$('style').value==='auto'){$('style').value='calm';$('inst').value='piano';$('style').onchange()}
+  }else if(v==='tempo'){
+    $('pd').value=2;$('pd').oninput();$('vd').value=3;$('vd').oninput();$('beat').checked=true;summary();
+  }
+};
+$('title').addEventListener('input',()=>{if(!$('en').value)$('en').placeholder=autoEn($('title').value)||'例：OKAYAMA JAPAN'});
 // ==== 高画質方式：1コマずつ正確に描いて書き出す(カクつき・コマ落ちなし) ====
 const canOffline=()=>!!(window.VideoEncoder&&window.AudioEncoder&&window.VideoFrame&&window.AudioData&&window.Mp4Muxer&&window.OfflineAudioContext);
 const vStart=(dur,len)=>dur>len+1?Math.min(dur*0.2,dur-len-0.2):0;
@@ -1246,7 +1304,7 @@ async function prepOff(it,len,W,H){
   return {kind:'video',src:v,st,w:v.videoWidth,h:v.videoHeight,fx:fxMode==='auto'?autoFx(v):FXP[fxMode],close(){v.removeAttribute('src');v.load()}};
 }
 // 音をまとめて先に作る(BGM＋動画の元の音。映像とぴったり合う)
-async function mixAudio(V,durs,T,keep,hasBgm,useBeat){
+async function mixAudio(V,durs,T,keep,hasBgm,useBeat,look){
   const sr=48000,oac=new OfflineAudioContext(2,Math.ceil((T+0.05)*sr),sr);
   const master=oac.createGain();master.gain.value=0.95;master.connect(oac.destination);
   if(hasBgm){
@@ -1256,8 +1314,9 @@ async function mixAudio(V,durs,T,keep,hasBgm,useBeat){
       const s=oac.createBufferSource();s.buffer=buf;s.loop=true;
       if(useBeat){s.loopStart=beat.offset;s.loopEnd=beat.offset+Math.max(1,Math.floor((buf.duration-beat.offset)/beat.period+1e-3))*beat.period}
       const g=oac.createGain();
-      g.gain.setValueAtTime(0,0);g.gain.linearRampToValueAtTime(0.9,0.08);
-      g.gain.setValueAtTime(0.9,Math.max(0.1,T-1.8));g.gain.linearRampToValueAtTime(0,T);
+      const fi=look==='iyashi'?1.8:0.08,fo=look==='iyashi'?3.5:1.8;
+      g.gain.setValueAtTime(0,0);g.gain.linearRampToValueAtTime(0.9,fi);
+      g.gain.setValueAtTime(0.9,Math.max(fi,T-fo));g.gain.linearRampToValueAtTime(0,T);
       s.connect(g);g.connect(master);s.start(0,useBeat?beat.offset:0);
     }catch(e){$('st').textContent='BGMを読み込めませんでした。BGMなしで作ります。'}
   }
@@ -1324,13 +1383,14 @@ async function offEncoder(W,H,hq,FPS){
   };
 }
 async function renderOffline(o){
-  const {V,durs,T,W,H,hq,keep,hasBgm,useBeat,title,sub,kb}=o;
+  const {V,durs,T,W,H,hq,keep,hasBgm,useBeat,title,sub,kb,look,en}=o;
   const FPS=30,N=Math.max(1,Math.round(T*FPS));
-  const FADE=useBeat?Math.min(0.35,beat.period*0.75):0.6;
+  const FADE=look==='iyashi'?Math.min(1.2,Math.min(...durs)*0.35):look==='tempo'?0.12:useBeat?Math.min(0.35,beat.period*0.75):0.6;
+  if(look==='iyashi'){try{await Promise.all([document.fonts.load('800 80px "Shippori Mincho"',title||'山'),document.fonts.load('600 60px "Cormorant Garamond"',en||'JAPAN')])}catch(e){}}
   const E=await offEncoder(W,H,hq,FPS);
   if(!E)return null;
   $('st').textContent='音を作っています…';
-  const ab=await mixAudio(V,durs,T,keep,hasBgm,useBeat);
+  const ab=await mixAudio(V,durs,T,keep,hasBgm,useBeat,look);
   await E.audio(ab);
   ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
   const starts=[];{let b=0;for(const d of durs){starts.push(b);b+=d}}
@@ -1343,16 +1403,18 @@ async function renderOffline(o){
       const pl=c.plan,p=Math.max(0,lt)/d,pc=Math.min(1,p),e=sm(pc);
       const dirX=(i%2?1:-1)*0.6,dirY=(i%3-1)*0.4;
       if(pl&&!pl.tall&&pl.wf<0.995){
-        zoom=kb?1.0+0.06*Math.min(1.2,p):1.0;
+        zoom=kb?1.0+(look==='iyashi'?0.04:0.06)*Math.min(1.2,p):1.0;
         const cc=kb?pl.c0+(pl.c1-pl.c0)*e:(pl.c0+pl.c1)/2;
         const dw=c.w*Math.max(W/c.w,H/c.h)*zoom;
         px=Math.max(-1,Math.min(1,dw*(1-2*cc)/(dw-W)));
-      }else if(kb){const q=Math.min(1.2,p);zoom=1.03+0.12*q;px=dirX*(Math.min(1.1,q)-0.5);py=dirY*(Math.min(1.1,q)-0.5)}
+      }else if(kb){const q=Math.min(1.2,p),amp=look==='iyashi'?0.5:1;zoom=1.03+0.12*q*amp;px=dirX*amp*(Math.min(1.1,q)-0.5);py=dirY*amp*(Math.min(1.1,q)-0.5)}
+      if(look==='tempo'){const k=Math.max(0,1-Math.max(0,lt)/0.4);zoom+=0.10*k*k;if(useBeat){const ph=(Math.max(0,lt)%beat.period)/beat.period;zoom+=0.012*Math.max(0,1-ph*4)}}
     }else{
       await seekTo(c.src,Math.min(c.src.duration-0.04,c.st+Math.max(0,lt)));
     }
     ctx.imageSmoothingQuality='high';
-    drawCover(c.src,c.w,c.h,W,H,zoom,px,py,alpha,c.fx);
+    const fx=look==='iyashi'&&fxMode==='none'?FXP.iyashi:c.fx;
+    drawCover(c.src,c.w,c.h,W,H,zoom,px,py,alpha,fx);
   }
   let idx=0;
   for(let n=0;n<N;n++){
@@ -1370,8 +1432,11 @@ async function renderOffline(o){
     }else{
       await drawAt(idx,lt,idx===0?sm(Math.min(1,lt/0.5)):1);
     }
-    drawCaption(W,H,lt,durs[idx],V[idx].caption.trim());
-    drawTitle(W,H,t,title,sub);
+    if(look==='iyashi'){drawCaptionSoft(W,H,lt,durs[idx],V[idx].caption.trim());drawPlaceTitle(W,H,t,T,title,en)}
+    else{
+      if(look==='tempo'&&idx>0&&lt<0.18){ctx.globalAlpha=0.45*(1-lt/0.18);ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);ctx.globalAlpha=1}
+      drawCaption(W,H,lt,durs[idx],V[idx].caption.trim());drawTitle(W,H,t,title,sub);
+    }
     if(t>T-0.7){ctx.globalAlpha=Math.min(1,(t-(T-0.7))/0.7);ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);ctx.globalAlpha=1}
     await E.frame(n);
     if(n%3===0){
@@ -1422,7 +1487,8 @@ $('go').onclick=async()=>{
     const useBeat=!!($('beat').checked&&beat);
     const durs=getDurs(V),T=durs.reduce((a,b)=>a+b,0);
     let r=null;
-    try{r=await renderOffline({V,durs,T,W,H,hq,keep,hasBgm,useBeat,title:$('title').value.trim(),sub:$('sub').value.trim(),kb:$('kb').checked})}
+    const look=$('look').value;
+    try{r=await renderOffline({V,durs,T,W,H,hq,keep,hasBgm,useBeat,title:$('title').value.trim(),sub:$('sub').value.trim(),kb:$('kb').checked,look,en:$('en').value.trim()||autoEn($('title').value)})}
     catch(e){alert('高画質方式で作れませんでした（'+e.message+'）。録画方式で作り直します。');r=null}
     wake&&wake.release().catch(()=>{});
     if(r){showResult(r.blob,r.ext,r.kind,r.label);return}
