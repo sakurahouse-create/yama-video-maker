@@ -201,14 +201,26 @@ async function addFiles(files){
 }
 
 // ---- フォルダから日付で選ぶ(対応ブラウザのみ) ----
-let pool=[];
+let pool=[],poolRoot=null;
 function nameKey(n){const m=n.match(/(?:^|[^0-9])(20\d{2})[-_]?(0[1-9]|1[0-2])[-_]?(0[1-9]|[12]\d|3[01])(?:[^0-9]|$)/);return m?`${m[1]}-${m[2]}-${m[3]}`:null}
+// 山の写真に関係ないフォルダは見ない(速くするため)
+const SKIPDIR=/^(\.|thumbnails?$|screenshots?$|screen ?record|screenrecorder|cache)/i;
 async function scanDir(dir,depth,out,pre=''){
   for await(const [name,h] of dir.entries()){
     if(name.startsWith('.'))continue;
-    if(h.kind==='directory'){if(depth<3)await scanDir(h,depth+1,out,pre+name+'/')}
-    else if(/\.(jpe?g|png|webp|mp4|mov|m4v|3gp|webm)$/i.test(name))out.push({h,k:nameKey(name),p:pre+name});
+    if(h.kind==='directory'){if(depth<3&&!SKIPDIR.test(name))await scanDir(h,depth+1,out,pre+name+'/')}
+    else if(/\.(jpe?g|png|webp|mp4|mov|m4v|3gp|webm)$/i.test(name)){
+      out.push({h,k:nameKey(name),p:pre+name});
+      if(out.length%200===0&&out.onProg)out.onProg(out.length);
+    }
   }
+}
+// 前回の一覧から、ファイルを名前で直接開く(フォルダ全体を読み直さない)
+async function fileAt(e){
+  if(e.h)return e.h.getFile();
+  let d=poolRoot;const parts=e.p.split('/');
+  for(let i=0;i<parts.length-1;i++)d=await d.getDirectoryHandle(parts[i]);
+  e.h=await d.getFileHandle(parts[parts.length-1]);return e.h.getFile();
 }
 async function resolveUnknown(list,onProg){
   const P=24;
@@ -223,7 +235,7 @@ function showPool(){
   const keys=[...m.keys()].sort().reverse();
   const P=$('pooldates');P.innerHTML='';
   if(!keys.length){P.textContent='このフォルダに写真・動画が見つかりませんでした';return}
-  const addDay=async k=>{const fs=await Promise.all(m.get(k).map(e=>e.h.getFile().catch(()=>null)));await addFiles(fs.filter(Boolean))};
+  const addDay=async k=>{const fs=await Promise.all(m.get(k).map(e=>fileAt(e).catch(()=>null)));await addFiles(fs.filter(Boolean))};
   keys.slice(0,12).forEach(k=>{
     const b=document.createElement('button');b.textContent=`${dlabel(k)} (${m.get(k).length}件)を追加`;
     b.onclick=async()=>{b.disabled=true;b.textContent='追加中…';await addDay(k);b.textContent=`${dlabel(k)} 追加済み`};
@@ -244,19 +256,25 @@ const idb=(mode,fn)=>new Promise((res,rej)=>{
 const dbGet=k=>idb('readonly',st=>st.get(k)).catch(()=>null);
 const dbSet=(k,v)=>idb('readwrite',st=>st.put(v,k)).catch(()=>null);
 async function runScan(dir,saved){
-  $('pooldates').textContent='フォルダを調べています…';
-  pool=[];await scanDir(dir,0,pool);
+  poolRoot=dir;
+  const quiet=!!(saved&&saved.idx); // 前回の一覧をもう表示している → 裏で確認
+  if(!quiet)$('pooldates').textContent='フォルダを調べています…';
+  const np=[];
+  np.onProg=n=>{$('poolprog').textContent=quiet?`新しい写真がないか確認中… ${n}件`:`フォルダを調べています… ${n}件見つかりました`};
+  await scanDir(dir,0,np);
   const old=(saved&&saved.cache)||{};
   let reused=0;
-  pool.forEach(e=>{if(!e.k&&old[e.p]){e.k=old[e.p];reused++}});
-  $('poolprog').textContent='';showPool();
-  const unk=pool.filter(e=>!e.k);
-  if(unk.length){let last=0;await resolveUnknown(unk,(d,n)=>{$('poolprog').textContent=(reused?'新しい ':'日付が名前にない ')+n+'件を調べています… '+d+' / '+n;if(Date.now()-last>1500){last=Date.now();showPool()}});$('poolprog').textContent='';showPool()}
-  // 記録を保存(日付が名前にないものだけ覚えれば足りる)
-  const cache={};pool.forEach(e=>{if(e.k&&!nameKey(e.p.split('/').pop()))cache[e.p]=e.k});
+  np.forEach(e=>{if(!e.k&&old[e.p]){e.k=old[e.p];reused++}});
+  const unk=np.filter(e=>!e.k);
+  if(!quiet){pool=np;$('poolprog').textContent='';showPool()}
+  if(unk.length){let last=0;await resolveUnknown(unk,(d,n)=>{$('poolprog').textContent=(reused?'新しい ':'日付が名前にない ')+n+'件を調べています… '+d+' / '+n;if(!quiet&&Date.now()-last>1500){last=Date.now();showPool()}})}
+  pool=np;$('poolprog').textContent='';showPool();
+  // 記録を保存(日付が名前にないものの日付＋全ファイルの一覧)
+  const cache={};np.forEach(e=>{if(e.k&&!nameKey(e.p.split('/').pop()))cache[e.p]=e.k});
+  const idx=np.filter(e=>e.k).map(e=>[e.p,e.k]);
   const prevN=saved&&saved.count||0;
-  await dbSet('dir',{handle:dir,cache,count:pool.length,at:Date.now()});
-  $('poolprog').textContent=saved?`前回(${prevN}件)から、新しい写真・動画は ${Math.max(0,pool.length-prevN)}件でした。`:'';
+  await dbSet('dir',{handle:dir,cache,idx,count:np.length,at:Date.now()});
+  $('poolprog').textContent=saved?`確認しました。前回(${prevN}件)から、新しい写真・動画は ${Math.max(0,np.length-prevN)}件でした。`:'';
   showSaved();
 }
 async function showSaved(){
@@ -270,6 +288,10 @@ $('dirlast').onclick=async()=>{
     let perm=await sv.handle.queryPermission({mode:'read'});
     if(perm!=='granted')perm=await sv.handle.requestPermission({mode:'read'});
     if(perm!=='granted'){$('pooldates').textContent='フォルダの許可が必要です。「フォルダから日付で選ぶ」を押してください。';return}
+    if(sv.idx&&sv.idx.length){ // 前回の一覧をすぐ表示し、新しい写真は裏で確認
+      poolRoot=sv.handle;pool=sv.idx.map(([p,k])=>({p,k,h:null}));showPool();
+      $('poolprog').textContent='前回の一覧を表示しています。新しい写真がないか確認中…';
+    }
     await runScan(sv.handle,sv);
   }catch(e){$('pooldates').textContent='前回のフォルダを開けませんでした。「フォルダから日付で選ぶ」で選び直してください。('+e.name+')'}
 };
