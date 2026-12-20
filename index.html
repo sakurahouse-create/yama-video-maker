@@ -156,10 +156,12 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
   <video id="out" controls playsinline></video>
   <div class="row" style="gap:8px;margin-top:8px">
     <a id="dl" class="btn" style="flex:1">保存する</a>
-    <button id="share" style="flex:1" class="hide">共有(他のアプリへ)</button>
+    <button id="share" style="flex:2;background:var(--acc);color:#0b2013;font-weight:700" class="hide">🎵 TikTokへ共有(投稿文もコピー)</button>
   </div>
+  <label style="display:block;margin-top:10px;font-size:13px">投稿文(TikTok用・共有時に自動でコピーされます)</label>
+  <textarea id="postText" rows="4" style="width:100%;box-sizing:border-box" placeholder="例：大山の朝 #登山 #大山 #山好きと繋がりたい"></textarea>
   <div id="fmt" class="note" style="margin-top:6px"></div>
-  <div class="note" style="margin-top:6px">TikTokへは「保存する」で端末に保存 → TikTokアプリの「＋」→「アップロード」から選びます。</div>
+  <div class="note" style="margin-top:6px">「TikTokへ共有」→ 共有先でTikTokを選ぶと投稿画面が開きます。投稿文欄を長押しして貼り付け → 投稿。共有できない端末では「保存する」で保存し、TikTokの「＋」→「アップロード」から選んでください。</div>
 </div>
 
 <script>
@@ -1462,7 +1464,7 @@ function showResult(blob,ext,kind,label){
     $('share').classList.remove('hide');
     $('share').onclick=async()=>{
       const b=$('share'),o=b.textContent;b.disabled=true;b.textContent='共有を開いています…';
-      try{await navigator.share({files:[file]})}
+      try{const pt=($('postText').value||'').trim();try{localStorage.setItem('yama_postText',pt)}catch(_){}if(pt){try{await navigator.clipboard.writeText(pt)}catch(_){}}await navigator.share(pt?{files:[file],text:pt}:{files:[file]})}
       catch(e){if(e.name!=='AbortError')alert('この端末では共有できませんでした（'+e.name+'）。ファイルが大きいと共有できないことがあります。「高画質」をオフにして作り直すか、「保存する」で端末に保存してから、TikTokアプリの「＋」→「アップロード」で選んでください。')}
       b.disabled=false;b.textContent=o;
     };
@@ -1603,7 +1605,7 @@ async function goRealtime(){
     $('share').classList.remove('hide');
     $('share').onclick=async()=>{
       const b=$('share'),o=b.textContent;b.disabled=true;b.textContent='共有を開いています…';
-      try{await navigator.share({files:[file]})}
+      try{const pt=($('postText').value||'').trim();try{localStorage.setItem('yama_postText',pt)}catch(_){}if(pt){try{await navigator.clipboard.writeText(pt)}catch(_){}}await navigator.share(pt?{files:[file],text:pt}:{files:[file]})}
       catch(e){if(e.name!=='AbortError')alert('この端末では共有できませんでした（'+e.name+'）。ファイルが大きいと共有できないことがあります。「高画質」をオフにして作り直すか、「保存する」で端末に保存してから、TikTokアプリの「＋」→「アップロード」で選んでください。')}
       b.disabled=false;b.textContent=o;
     };
@@ -1612,6 +1614,7 @@ async function goRealtime(){
   $('result').scrollIntoView({behavior:'smooth'});
   $('go').disabled=false;
 };
+try{const _pt=localStorage.getItem('yama_postText');if(_pt)$('postText').value=_pt}catch(_){}
 </script>
 </body>
 </html>
